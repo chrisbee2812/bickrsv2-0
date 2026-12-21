@@ -1,0 +1,2286 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Loader2,
+  RotateCcw,
+  Save,
+  Sparkles,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  EXERCISE_SECTIONS,
+  type AiFrenchFeedback,
+  type Chapter,
+  type ChapterResponses,
+  type ExerciseSectionKey,
+  type SectionMetadata,
+} from '../types';
+import {
+  countWords,
+  getBlankResponseKey,
+  getExpectedBlankAnswers,
+  getGrammarTopicBlocks,
+  normalizeFrenchAnswer,
+  splitSentenceBlanks,
+} from '../utils/textAlignment';
+import { checkFrenchWithAi } from '../services/aiChecker';
+import { AiFeedbackCard } from './AiFeedbackCard';
+import { ContentBlocksRenderer } from './ContentBlocksRenderer';
+import { RichInlineText } from './RichInlineText';
+
+interface ChapterQuizProps {
+  chapter: Chapter;
+  initialResponses: ChapterResponses;
+  initialCompleted: ExerciseSectionKey[];
+  onSaveProgress: (
+    responses: ChapterResponses,
+    completedSections: ExerciseSectionKey[],
+  ) => Promise<void>;
+}
+
+function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
+  const arr = [...items];
+  let seed = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+  for (let i = arr.length - 1; i > 0; i--) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+interface SectionGroupRender {
+  groupName: SectionMetadata['group'];
+  sections: SectionMetadata[];
+}
+
+export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
+  chapter,
+  initialResponses,
+  initialCompleted,
+  onSaveProgress,
+}) => {
+  const enabledSections = useMemo(
+    () => EXERCISE_SECTIONS.filter((sec) => chapter.enabledSections[sec.key]),
+    [chapter.enabledSections],
+  );
+
+  const groupedSections = useMemo<SectionGroupRender[]>(() => {
+    const groups: SectionGroupRender[] = [];
+    for (const sec of enabledSections) {
+      const last = groups[groups.length - 1];
+      if (last && last.groupName === sec.group) {
+        last.sections.push(sec);
+      } else {
+        groups.push({ groupName: sec.group, sections: [sec] });
+      }
+    }
+    return groups;
+  }, [enabledSections]);
+
+  const [responses, setResponses] = useState<ChapterResponses>(initialResponses);
+  const [completed, setCompleted] = useState<ExerciseSectionKey[]>(initialCompleted);
+  const [checkedSections, setCheckedSections] = useState<Record<string, boolean>>({});
+  const [revealedModels, setRevealedModels] = useState<Record<string, boolean>>({});
+  const [hideExpressionsEn, setHideExpressionsEn] = useState(false);
+
+  // Associez (vocabMatching) drag & click pairing state
+  const [selectedVocabFrId, setSelectedVocabFrId] = useState<string | null>(null);
+  const [selectedVocabEnWord, setSelectedVocabEnWord] = useState<string | null>(null);
+  const [draggedVocabPayload, setDraggedVocabPayload] = useState<{
+    word: string;
+    fromPairId?: string;
+  } | null>(null);
+  const [dragOverVocabPairId, setDragOverVocabPairId] = useState<string | null>(null);
+
+  // Association (French-French) click state
+  const [selectedAssocWordId, setSelectedAssocWordId] = useState<string | null>(null);
+
+  // Complétez drag & click multi-blank state
+  const [activeCompletezBlankKey, setActiveCompletezBlankKey] = useState<string | null>(null);
+  const [selectedCompletezWord, setSelectedCompletezWord] = useState<string | null>(null);
+  const [draggedCompletezPayload, setDraggedCompletezPayload] = useState<{
+    word: string;
+    fromBlankKey?: string;
+  } | null>(null);
+  const [dragOverCompletezBlankKey, setDragOverCompletezBlankKey] = useState<string | null>(null);
+
+  // Catégories drag & click state
+  const [selectedCategoryWordId, setSelectedCategoryWordId] = useState<string | null>(null);
+  const [draggedCategoryWordId, setDraggedCategoryWordId] = useState<string | null>(null);
+  const [dragOverCategory, setDragOverCategory] = useState<string | null>(null);
+
+  // AI check state for Réponds aux questions & Production écrite
+  const [aiCheckingIds, setAiCheckingIds] = useState<Record<string, boolean>>({});
+  const [aiErrors, setAiErrors] = useState<Record<string, string>>({});
+
+  const [savingNotice, setSavingNotice] = useState<string | null>(null);
+  const responsesRef = useRef<ChapterResponses>(responses);
+  const completedRef = useRef<ExerciseSectionKey[]>(completed);
+
+  responsesRef.current = responses;
+  completedRef.current = completed;
+
+  useEffect(() => {
+    setCheckedSections({});
+    setAiCheckingIds({});
+    setAiErrors({});
+    setRevealedModels({});
+  }, [chapter.id]);
+
+  useEffect(() => {
+    setResponses(initialResponses);
+    setCompleted(initialCompleted);
+  }, [chapter.id, initialResponses, initialCompleted]);
+
+  const chapterFrenchContext = useMemo(() => {
+    if (chapter.frenchRawText?.trim()) return chapter.frenchRawText;
+    return chapter.paragraphs
+      .map((p) => p.tokens.map((t) => t.fr).join(' '))
+      .join('\n\n');
+  }, [chapter.frenchRawText, chapter.paragraphs]);
+
+  const shuffledVocabEnglish = useMemo(
+    () =>
+      deterministicShuffle(
+        chapter.exercises.vocabMatching.map((v) => v.english).filter(Boolean),
+        `${chapter.id}_vocab`,
+      ),
+    [chapter.id, chapter.exercises.vocabMatching],
+  );
+
+  const shuffledAssocDescriptions = useMemo(
+    () =>
+      deterministicShuffle(
+        chapter.exercises.association.map((a) => a.descriptionFr).filter(Boolean),
+        `${chapter.id}_assoc`,
+      ),
+    [chapter.id, chapter.exercises.association],
+  );
+
+  // Compute remaining available counts for Associez English tiles
+  const availableVocabCounts = useMemo(() => {
+    const total = new Map<string, number>();
+    for (const w of shuffledVocabEnglish) {
+      total.set(w, (total.get(w) || 0) + 1);
+    }
+    const used = new Map<string, number>();
+    for (const pair of chapter.exercises.vocabMatching) {
+      const assigned = responses.vocabMatching?.[pair.id];
+      if (assigned) {
+        used.set(assigned, (used.get(assigned) || 0) + 1);
+      }
+    }
+    return { total, used };
+  }, [shuffledVocabEnglish, chapter.exercises.vocabMatching, responses.vocabMatching]);
+
+  // Compute used counts for Complétez word bank
+  const completezBankStats = useMemo(() => {
+    const allowReuse = Boolean(chapter.exercises.completez.allowWordReuse);
+    const total = new Map<string, number>();
+    for (const word of chapter.exercises.completez.wordBank) {
+      total.set(word, (total.get(word) || 0) + 1);
+    }
+    const used = new Map<string, number>();
+    for (const item of chapter.exercises.completez.items) {
+      const expectedCount = getExpectedBlankAnswers(
+        item.sentenceWithBlank,
+        item.answer,
+        item.answers,
+      ).length;
+      for (let bIdx = 0; bIdx < expectedCount; bIdx++) {
+        const key = getBlankResponseKey(item.id, bIdx);
+        const val = responses.completez?.[key];
+        if (val) {
+          used.set(val, (used.get(val) || 0) + 1);
+        }
+      }
+    }
+    return { allowReuse, total, used };
+  }, [chapter.exercises.completez, responses.completez]);
+
+  const persistProgress = async (
+    nextResponses: ChapterResponses,
+    nextCompleted: ExerciseSectionKey[],
+    notice?: string,
+  ) => {
+    await onSaveProgress(nextResponses, nextCompleted);
+    if (notice) {
+      setSavingNotice(notice);
+      setTimeout(() => setSavingNotice(null), 2200);
+    }
+  };
+
+  const markChecked = async (
+    sectionKey: ExerciseSectionKey,
+    nextResponses: ChapterResponses = responsesRef.current,
+  ) => {
+    setCheckedSections((prev) => ({ ...prev, [sectionKey]: true }));
+    const currCompleted = completedRef.current;
+    const nextCompleted = currCompleted.includes(sectionKey)
+      ? currCompleted
+      : [...currCompleted, sectionKey];
+    setCompleted(nextCompleted);
+    await persistProgress(nextResponses, nextCompleted);
+  };
+
+  const resetSection = async (sectionKey: ExerciseSectionKey) => {
+    const nextResponses = { ...responses };
+    if (sectionKey in nextResponses) {
+      delete nextResponses[sectionKey as keyof ChapterResponses];
+    }
+    if (sectionKey === 'reponds') {
+      delete nextResponses.repondsFeedback;
+    }
+    if (sectionKey === 'written') {
+      delete nextResponses.writtenFeedback;
+    }
+    const nextCompleted = completed.filter((k) => k !== sectionKey);
+    setResponses(nextResponses);
+    setCompleted(nextCompleted);
+    setCheckedSections((prev) => ({ ...prev, [sectionKey]: false }));
+    await persistProgress(nextResponses, nextCompleted);
+  };
+
+  const assignVocabPair = (targetPairId: string, word: string, fromPairId?: string) => {
+    setResponses((prev) => {
+      const nextMap = { ...(prev.vocabMatching || {}) };
+      const displacedTargetWord = nextMap[targetPairId];
+      nextMap[targetPairId] = word;
+      if (fromPairId && fromPairId !== targetPairId) {
+        if (displacedTargetWord) {
+          nextMap[fromPairId] = displacedTargetWord;
+        } else {
+          delete nextMap[fromPairId];
+        }
+      }
+      return { ...prev, vocabMatching: nextMap };
+    });
+    setSelectedVocabFrId(null);
+    setSelectedVocabEnWord(null);
+  };
+
+  const assignCompletezBlank = (
+    targetBlankKey: string,
+    word: string,
+    fromBlankKey?: string,
+  ) => {
+    setResponses((prev) => {
+      const nextMap = { ...(prev.completez || {}) };
+      const existingAtTarget = nextMap[targetBlankKey];
+      nextMap[targetBlankKey] = word;
+      if (fromBlankKey && fromBlankKey !== targetBlankKey) {
+        if (existingAtTarget) {
+          nextMap[fromBlankKey] = existingAtTarget;
+        } else {
+          delete nextMap[fromBlankKey];
+        }
+      }
+      return { ...prev, completez: nextMap };
+    });
+    setSelectedCompletezWord(null);
+    setActiveCompletezBlankKey(null);
+  };
+
+  const handleCheckRepondsItemWithAi = async (itemId: string) => {
+    const item = chapter.exercises.reponds.find((x) => x.id === itemId);
+    const studentAnswer = responsesRef.current.reponds?.[itemId]?.trim() || '';
+    if (!item) return;
+    if (!studentAnswer) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [itemId]: 'Write your answer in French first, then click Check with AI.',
+      }));
+      return;
+    }
+
+    setAiErrors((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setAiCheckingIds((prev) => ({ ...prev, [itemId]: true }));
+
+    try {
+      const feedback: AiFrenchFeedback = await checkFrenchWithAi({
+        mode: 'reponds',
+        level: chapter.level,
+        chapterTitle: chapter.title,
+        chapterFrenchText: chapterFrenchContext,
+        questionOrPrompt: item.question.trim() || 'Open reading comprehension question',
+        sampleOrModelAnswer: item.sampleAnswer,
+        studentAnswer,
+      });
+
+      const latest = responsesRef.current;
+      const nextResponses: ChapterResponses = {
+        ...latest,
+        repondsFeedback: {
+          ...(latest.repondsFeedback || {}),
+          [itemId]: feedback,
+        },
+      };
+      setResponses(nextResponses);
+      try {
+        await markChecked('reponds', nextResponses);
+      } catch {
+        // Keep AI feedback visible even if cloud progress sync fails
+      }
+    } catch (err) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [itemId]:
+          err instanceof Error ? err.message : 'Unable to evaluate answer with AI right now.',
+      }));
+    } finally {
+      setAiCheckingIds((prev) => ({ ...prev, [itemId]: false }));
+    }
+  };
+
+  const handleCheckWrittenItemWithAi = async (itemId: string) => {
+    const item = chapter.exercises.written.find((x) => x.id === itemId);
+    const studentAnswer = responsesRef.current.written?.[itemId]?.trim() || '';
+    if (!item) return;
+    if (!studentAnswer) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [itemId]: 'Write your French paragraph first, then click Check with AI.',
+      }));
+      return;
+    }
+
+    setAiErrors((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    setAiCheckingIds((prev) => ({ ...prev, [itemId]: true }));
+
+    try {
+      const feedback: AiFrenchFeedback = await checkFrenchWithAi({
+        mode: 'written',
+        level: chapter.level,
+        chapterTitle: chapter.title,
+        chapterFrenchText: chapterFrenchContext,
+        questionOrPrompt: item.prompt.trim() || 'Guided French writing exercise',
+        guidance: item.guidance,
+        minWords: item.minWords,
+        maxWords: item.maxWords,
+        sampleOrModelAnswer: item.modelResponse,
+        studentAnswer,
+      });
+
+      const latest = responsesRef.current;
+      const nextResponses: ChapterResponses = {
+        ...latest,
+        writtenFeedback: {
+          ...(latest.writtenFeedback || {}),
+          [itemId]: feedback,
+        },
+      };
+      setResponses(nextResponses);
+      try {
+        await markChecked('written', nextResponses);
+      } catch {
+        // Keep AI feedback visible even if cloud progress sync fails
+      }
+    } catch (err) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [itemId]:
+          err instanceof Error ? err.message : 'Unable to evaluate writing with AI right now.',
+      }));
+    } finally {
+      setAiCheckingIds((prev) => ({ ...prev, [itemId]: false }));
+    }
+  };
+
+  if (enabledSections.length === 0) {
+    return (
+      <div className="bg-white border border-zinc-200 rounded-xl p-10 text-center">
+        <h3 className="font-serif text-xl font-semibold text-zinc-900">
+          No Quiz Sections Enabled
+        </h3>
+        <p className="text-sm text-zinc-500 mt-1">
+          This chapter currently has all end-of-chapter exercises turned off. Use &ldquo;Edit &amp; Align&rdquo; to include the sections you want.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      {/* Quiz Overview Header */}
+      <div className="bg-white border border-zinc-200 rounded-xl px-6 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-mono text-zinc-500 tabular-nums">
+            End-of-Chapter Workbook · {completed.filter((k) => chapter.enabledSections[k]).length}/
+            {enabledSections.length} sections practiced
+          </div>
+          <h2 className="font-serif text-2xl font-semibold text-zinc-900 mt-1">
+            Exercices — {chapter.title || 'Chapter Quiz'}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {savingNotice && (
+            <span className="text-xs font-medium text-emerald-700">{savingNotice}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => persistProgress(responses, completed, 'Progress saved')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Save All Answers
+          </button>
+        </div>
+      </div>
+
+      {/* Render Grouped Sections */}
+      {groupedSections.map((group, groupIdx) => {
+        const isMultiPartGroup =
+          group.sections.length > 1 || Boolean(group.sections[0]?.subsectionCode);
+
+        return (
+          <div
+            key={group.groupName}
+            className="bg-white border border-zinc-200 rounded-xl overflow-hidden"
+          >
+            {/* Overarching Group Header */}
+            <div className="px-6 sm:px-8 py-5 bg-zinc-50/70 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-mono text-blue-700 tabular-nums">
+                  Section {String(groupIdx + 1).padStart(2, '0')}
+                </div>
+                <h3 className="font-serif text-2xl font-semibold text-zinc-900 mt-0.5">
+                  {group.groupName}
+                </h3>
+              </div>
+
+              {group.sections.length === 1 &&
+                group.sections[0].key !== 'usefulExpressions' &&
+                group.sections[0].key !== 'grammarLesson' &&
+                group.sections[0].key !== 'afterArticle' && (
+                  <button
+                    type="button"
+                    onClick={() => resetSection(group.sections[0].key)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-md transition-colors whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset
+                  </button>
+                )}
+            </div>
+
+            <div className="divide-y divide-zinc-200">
+              {group.sections.map((sec) => {
+                const isChecked = !!checkedSections[sec.key];
+                const isDone = completed.includes(sec.key);
+
+                return (
+                  <section
+                    key={sec.key}
+                    id={`quiz-${sec.key}`}
+                    className="p-6 sm:p-8 space-y-5"
+                  >
+                    {/* Subsection Header (shown clearly when inside multi-part group or with done/reset status) */}
+                    {(isMultiPartGroup || isDone) && (
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-zinc-100">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+                            {sec.subsectionCode && (
+                              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-semibold">
+                                {sec.subsectionCode}
+                              </span>
+                            )}
+                            <span>{sec.englishSubtitle}</span>
+                            {isDone && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-emerald-700 font-medium">Completed</span>
+                              </>
+                            )}
+                          </div>
+                          {isMultiPartGroup && (
+                            <h4 className="font-serif text-lg sm:text-xl font-semibold text-zinc-900 mt-1">
+                              {sec.subsectionCode ? `${sec.subsectionCode}. ` : ''}
+                              {sec.frenchTitle}
+                            </h4>
+                          )}
+                        </div>
+
+                        {group.sections.length > 1 &&
+                          sec.key !== 'usefulExpressions' &&
+                          sec.key !== 'grammarLesson' &&
+                          sec.key !== 'afterArticle' && (
+                            <button
+                              type="button"
+                              onClick={() => resetSection(sec.key)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Reset
+                            </button>
+                          )}
+                      </div>
+                    )}
+
+                    {/* 1A. VRAI OU FAUX */}
+                    {sec.key === 'comprehension' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.comprehension.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No True/False statements added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.comprehension.map((item, i) => {
+                              const val = responses.comprehension?.[item.id] ?? null;
+                              const correct = val !== null && val === item.isTrue;
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-3"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <p className="text-sm font-medium text-zinc-900">
+                                      <span className="font-mono text-xs text-zinc-400 mr-2">
+                                        {i + 1}.
+                                      </span>
+                                      {item.statement}
+                                    </p>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setResponses((prev) => ({
+                                            ...prev,
+                                            comprehension: {
+                                              ...prev.comprehension,
+                                              [item.id]: true,
+                                            },
+                                          }))
+                                        }
+                                        className={`px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                                          val === true
+                                            ? 'bg-blue-700 text-white border-blue-700'
+                                            : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                                        }`}
+                                      >
+                                        Vrai
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setResponses((prev) => ({
+                                            ...prev,
+                                            comprehension: {
+                                              ...prev.comprehension,
+                                              [item.id]: false,
+                                            },
+                                          }))
+                                        }
+                                        className={`px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                                          val === false
+                                            ? 'bg-blue-700 text-white border-blue-700'
+                                            : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                                        }`}
+                                      >
+                                        Faux
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-start gap-2 text-xs font-medium ${
+                                        correct ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {correct ? (
+                                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                                      ) : (
+                                        <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                                      )}
+                                      <div>
+                                        <span>
+                                          {correct
+                                            ? 'Correct'
+                                            : `Incorrect — Expected: ${
+                                                item.isTrue ? 'Vrai' : 'Faux'
+                                              }`}
+                                        </span>
+                                        {item.explanation && (
+                                          <span className="text-zinc-600 font-normal ml-2">
+                                            ({item.explanation})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            <button
+                              type="button"
+                              onClick={() => markChecked('comprehension')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Vrai ou Faux
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1B. REPONDS AUX QUESTIONS (AI-Checked) */}
+                    {sec.key === 'reponds' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.reponds.length === 0 ? (
+                          <p className="text-xs text-zinc-500">No open questions added yet.</p>
+                        ) : (
+                          <>
+                            {chapter.exercises.reponds.map((item, i) => {
+                              const answerVal = responses.reponds?.[item.id] || '';
+                              const isShown = !!revealedModels[item.id];
+                              const aiFeedback = responses.repondsFeedback?.[item.id];
+                              const isChecking = !!aiCheckingIds[item.id];
+                              const aiError = aiErrors[item.id];
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-3"
+                                >
+                                  <p className="text-sm font-medium text-zinc-900">
+                                    <span className="font-mono text-xs text-zinc-400 mr-2">
+                                      {i + 1}.
+                                    </span>
+                                    {item.question}
+                                  </p>
+                                  <textarea
+                                    rows={2}
+                                    value={answerVal}
+                                    onChange={(e) =>
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        reponds: { ...prev.reponds, [item.id]: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Écrivez votre réponse en français..."
+                                    className="w-full px-3 py-2 text-sm text-zinc-700 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                  />
+
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={isChecking}
+                                        onClick={() => handleCheckRepondsItemWithAi(item.id)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors"
+                                      >
+                                        {isChecking ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Sparkles className="w-3.5 h-3.5" />
+                                        )}
+                                        {isChecking ? 'Checking...' : 'Check with AI'}
+                                      </button>
+
+                                      {item.sampleAnswer && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setRevealedModels((prev) => ({
+                                              ...prev,
+                                              [item.id]: !prev[item.id],
+                                            }))
+                                          }
+                                          className="text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:underline px-2 py-1"
+                                        >
+                                          {isShown ? 'Hide Model Answer' : 'Show Model Answer'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {aiError && (
+                                    <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                                      {aiError}
+                                    </div>
+                                  )}
+
+                                  {aiFeedback && <AiFeedbackCard feedback={aiFeedback} />}
+
+                                  {isShown && item.sampleAnswer && (
+                                    <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-zinc-700">
+                                      <span className="font-semibold text-zinc-900">Modèle : </span>
+                                      {item.sampleAnswer}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                markChecked('reponds').then(() =>
+                                  setSavingNotice('Answers saved'),
+                                )
+                              }
+                              className="px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+                            >
+                              Save &amp; Mark Practiced
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1C. CHOIX MULTIPLE */}
+                    {sec.key === 'choixMultiple' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.choixMultiple.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No multiple choice questions added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.choixMultiple.map((item, i) => {
+                              const picked = responses.choixMultiple?.[item.id] ?? null;
+                              const correct = picked !== null && picked === item.correctIndex;
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-3"
+                                >
+                                  <p className="text-sm font-medium text-zinc-900">
+                                    <span className="font-mono text-xs text-zinc-400 mr-2">
+                                      {i + 1}.
+                                    </span>
+                                    {item.question}
+                                  </p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    {item.options.map((opt, optIdx) => {
+                                      const isSelected = picked === optIdx;
+                                      return (
+                                        <button
+                                          key={optIdx}
+                                          type="button"
+                                          onClick={() =>
+                                            setResponses((prev) => ({
+                                              ...prev,
+                                              choixMultiple: {
+                                                ...prev.choixMultiple,
+                                                [item.id]: optIdx,
+                                              },
+                                            }))
+                                          }
+                                          className={`px-3.5 py-2.5 text-left text-xs font-medium rounded-lg border transition-colors ${
+                                            isSelected
+                                              ? 'bg-blue-700 text-white border-blue-700'
+                                              : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                                          }`}
+                                        >
+                                          <span className="font-mono opacity-75 mr-1.5">
+                                            {String.fromCharCode(65 + optIdx)}.
+                                          </span>
+                                          {opt}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-center gap-2 text-xs font-medium ${
+                                        correct ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {correct ? (
+                                        <>
+                                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                          <span>Correct</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <XCircle className="w-4 h-4 shrink-0" />
+                                          <span>
+                                            Incorrect — Correct answer:{' '}
+                                            {item.options[item.correctIndex]}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('choixMultiple')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Choix multiple
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2A. ASSOCIEZ (Tabular French <-> English Drag & Drop + Click Pairing) */}
+                    {sec.key === 'vocabMatching' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.vocabMatching.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No vocabulary pairs added yet.
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-xs text-zinc-500">
+                              Drag each English translation from the right into its matching French row on the left (or click an English word and click a row).
+                            </p>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                              {/* Tabular French -> Drop Slot Matching List */}
+                              <div className="lg:col-span-8 border border-zinc-200 rounded-xl overflow-hidden bg-white">
+                                <div className="grid grid-cols-12 bg-zinc-50 border-b border-zinc-200 px-4 py-2.5 text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500">
+                                  <div className="col-span-5">Français</div>
+                                  <div className="col-span-7">English Match</div>
+                                </div>
+                                <div className="divide-y divide-zinc-100">
+                                  {chapter.exercises.vocabMatching.map((pair, idx) => {
+                                    const matchedEn = responses.vocabMatching?.[pair.id] || '';
+                                    const isSelectedFr = selectedVocabFrId === pair.id;
+                                    const isDragOver = dragOverVocabPairId === pair.id;
+                                    const correct =
+                                      isChecked &&
+                                      normalizeFrenchAnswer(matchedEn) ===
+                                        normalizeFrenchAnswer(pair.english);
+
+                                    return (
+                                      <div
+                                        key={pair.id}
+                                        className="grid grid-cols-12 items-center gap-3 px-4 py-2.5"
+                                      >
+                                        <div className="col-span-5 flex items-baseline gap-2 min-w-0">
+                                          <span className="font-mono text-[11px] text-zinc-400 shrink-0">
+                                            {idx + 1}.
+                                          </span>
+                                          <span className="font-serif text-base font-medium text-zinc-900 truncate">
+                                            {pair.french}
+                                          </span>
+                                        </div>
+
+                                        <div
+                                          className="col-span-7"
+                                          onDragOver={(e) => {
+                                            e.preventDefault();
+                                            setDragOverVocabPairId(pair.id);
+                                          }}
+                                          onDragLeave={() => setDragOverVocabPairId(null)}
+                                          onDrop={(e) => {
+                                            e.preventDefault();
+                                            setDragOverVocabPairId(null);
+                                            if (!draggedVocabPayload) return;
+                                            assignVocabPair(
+                                              pair.id,
+                                              draggedVocabPayload.word,
+                                              draggedVocabPayload.fromPairId,
+                                            );
+                                            setDraggedVocabPayload(null);
+                                          }}
+                                        >
+                                          {matchedEn ? (
+                                            <div
+                                              draggable
+                                              onDragStart={() =>
+                                                setDraggedVocabPayload({
+                                                  word: matchedEn,
+                                                  fromPairId: pair.id,
+                                                })
+                                              }
+                                              onDragEnd={() => {
+                                                setDraggedVocabPayload(null);
+                                                setDragOverVocabPairId(null);
+                                              }}
+                                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-medium cursor-grab active:cursor-grabbing transition-colors ${
+                                                isChecked
+                                                  ? correct
+                                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                                    : 'border-red-300 bg-red-50 text-red-900'
+                                                  : isDragOver
+                                                    ? 'border-blue-500 bg-blue-50 text-blue-900'
+                                                    : 'border-blue-200 bg-blue-50/70 text-blue-900'
+                                              }`}
+                                            >
+                                              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                                <GripVertical className="w-3.5 h-3.5 opacity-45 shrink-0" />
+                                                <span className="truncate">{matchedEn}</span>
+                                              </span>
+                                              <div className="flex items-center gap-1 shrink-0">
+                                                {isChecked &&
+                                                  (correct ? (
+                                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                                                  ) : (
+                                                    <span className="text-[11px] font-normal text-red-700 mr-1">
+                                                      ({pair.english})
+                                                    </span>
+                                                  ))}
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setResponses((prev) => {
+                                                      const nextMap = {
+                                                        ...(prev.vocabMatching || {}),
+                                                      };
+                                                      delete nextMap[pair.id];
+                                                      return { ...prev, vocabMatching: nextMap };
+                                                    })
+                                                  }
+                                                  aria-label={`Clear match for ${pair.french}`}
+                                                  className="p-0.5 text-zinc-400 hover:text-zinc-900 rounded"
+                                                >
+                                                  <X className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (selectedVocabEnWord) {
+                                                  assignVocabPair(pair.id, selectedVocabEnWord);
+                                                } else {
+                                                  setSelectedVocabFrId((prev) =>
+                                                    prev === pair.id ? null : pair.id,
+                                                  );
+                                                }
+                                              }}
+                                              className={`w-full px-3 py-2 text-left text-xs rounded-lg border border-dashed transition-colors ${
+                                                isDragOver || isSelectedFr || selectedVocabEnWord
+                                                  ? 'border-blue-500 bg-blue-50/70 text-blue-700 font-medium'
+                                                  : 'border-zinc-300 bg-zinc-50/60 text-zinc-400 hover:border-blue-400'
+                                              }`}
+                                            >
+                                              {selectedVocabEnWord
+                                                ? `Place "${selectedVocabEnWord}" here`
+                                                : isSelectedFr
+                                                  ? 'Now click an English word on the right...'
+                                                  : 'Drop English match here'}
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* English Tile Pool */}
+                              <div className="lg:col-span-4 p-4 bg-zinc-50/70 border border-zinc-200 rounded-xl space-y-2.5">
+                                <div className="text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500">
+                                  English Options
+                                </div>
+                                <div className="space-y-2">
+                                  {shuffledVocabEnglish.map((enWord, idx) => {
+                                    const totalCount =
+                                      availableVocabCounts.total.get(enWord) || 0;
+                                    const usedCount =
+                                      availableVocabCounts.used.get(enWord) || 0;
+                                    const remaining = totalCount - usedCount;
+                                    const isAvailable = remaining > 0;
+                                    const isSelectedEn = selectedVocabEnWord === enWord;
+
+                                    return (
+                                      <button
+                                        key={`${enWord}-${idx}`}
+                                        type="button"
+                                        disabled={!isAvailable}
+                                        draggable={isAvailable}
+                                        onDragStart={() =>
+                                          setDraggedVocabPayload({ word: enWord })
+                                        }
+                                        onDragEnd={() => {
+                                          setDraggedVocabPayload(null);
+                                          setDragOverVocabPairId(null);
+                                        }}
+                                        onClick={() => {
+                                          if (!isAvailable) return;
+                                          if (selectedVocabFrId) {
+                                            assignVocabPair(selectedVocabFrId, enWord);
+                                          } else {
+                                            setSelectedVocabEnWord((prev) =>
+                                              prev === enWord ? null : enWord,
+                                            );
+                                          }
+                                        }}
+                                        className={`w-full px-3 py-2 text-left text-xs font-medium rounded-lg border flex items-center justify-between gap-2 transition-colors ${
+                                          !isAvailable
+                                            ? 'border-zinc-200 bg-zinc-100/80 text-zinc-400 line-through cursor-default'
+                                            : isSelectedEn
+                                              ? 'border-blue-700 bg-blue-700 text-white cursor-pointer'
+                                              : 'border-zinc-200 bg-white text-zinc-800 hover:border-blue-400 cursor-grab active:cursor-grabbing'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                          {isAvailable && (
+                                            <GripVertical className="w-3.5 h-3.5 opacity-45 shrink-0" />
+                                          )}
+                                          <span className="truncate">{enWord}</span>
+                                        </span>
+                                        {!isAvailable && (
+                                          <span className="text-[10px] font-mono no-underline text-zinc-400 shrink-0">
+                                            placed
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => markChecked('vocabMatching')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Associez
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2B. COMPLETEZ (Multi-blank Drag & Drop + Single-use or Reusable Word Bank) */}
+                    {sec.key === 'completez' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.completez.items.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No fill-in-the-blank items added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.completez.wordBank.length > 0 && (
+                              <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                                  <span>
+                                    Drag words into the sentence blanks below (or click a blank, then click a word).
+                                  </span>
+                                  <span className="font-mono">
+                                    {completezBankStats.allowReuse
+                                      ? 'Words may be reused'
+                                      : 'Each word used once'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  {chapter.exercises.completez.wordBank.map((word, wIdx) => {
+                                    const total = completezBankStats.total.get(word) || 0;
+                                    const used = completezBankStats.used.get(word) || 0;
+                                    const available =
+                                      completezBankStats.allowReuse || used < total;
+                                    const isSelectedWord = selectedCompletezWord === word;
+
+                                    return (
+                                      <button
+                                        key={`${word}-${wIdx}`}
+                                        type="button"
+                                        disabled={!available}
+                                        draggable={available}
+                                        onDragStart={() =>
+                                          setDraggedCompletezPayload({ word })
+                                        }
+                                        onDragEnd={() => {
+                                          setDraggedCompletezPayload(null);
+                                          setDragOverCompletezBlankKey(null);
+                                        }}
+                                        onClick={() => {
+                                          if (!available) return;
+                                          if (activeCompletezBlankKey) {
+                                            assignCompletezBlank(activeCompletezBlankKey, word);
+                                          } else {
+                                            setSelectedCompletezWord((prev) =>
+                                              prev === word ? null : word,
+                                            );
+                                          }
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                                          !available
+                                            ? 'bg-zinc-100 border-zinc-200 text-zinc-400 line-through cursor-default'
+                                            : isSelectedWord
+                                              ? 'bg-blue-700 border-blue-700 text-white cursor-pointer'
+                                              : 'bg-white border-zinc-200 text-zinc-800 hover:border-blue-500 cursor-grab active:cursor-grabbing'
+                                        }`}
+                                      >
+                                        {available && (
+                                          <GripVertical className="w-3 h-3 opacity-45" />
+                                        )}
+                                        {word}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="space-y-3">
+                              {chapter.exercises.completez.items.map((item, i) => {
+                                const parts = splitSentenceBlanks(item.sentenceWithBlank);
+                                const expectedAnswers = getExpectedBlankAnswers(
+                                  item.sentenceWithBlank,
+                                  item.answer,
+                                  item.answers,
+                                );
+                                const blankStatuses = expectedAnswers.map((expAns, bIdx) => {
+                                  const key = getBlankResponseKey(item.id, bIdx);
+                                  const val = responses.completez?.[key] || '';
+                                  return (
+                                    normalizeFrenchAnswer(val) ===
+                                    normalizeFrenchAnswer(expAns)
+                                  );
+                                });
+                                const allCorrect = blankStatuses.every(Boolean);
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                  >
+                                    <div className="text-sm text-zinc-900 leading-loose flex flex-wrap items-center gap-1.5">
+                                      <span className="font-mono text-xs text-zinc-400 mr-1">
+                                        {i + 1}.
+                                      </span>
+                                      {parts.map((segment, segIdx) => {
+                                        if (segIdx === parts.length - 1) {
+                                          return <span key={segIdx}>{segment}</span>;
+                                        }
+                                        const blankKey = getBlankResponseKey(item.id, segIdx);
+                                        const val = responses.completez?.[blankKey] || '';
+                                        const isActiveBlank =
+                                          activeCompletezBlankKey === blankKey;
+                                        const isOver =
+                                          dragOverCompletezBlankKey === blankKey;
+                                        const isBlankCorrect = blankStatuses[segIdx];
+
+                                        return (
+                                          <React.Fragment key={segIdx}>
+                                            <span>{segment}</span>
+                                            <span
+                                              onDragOver={(e) => {
+                                                e.preventDefault();
+                                                setDragOverCompletezBlankKey(blankKey);
+                                              }}
+                                              onDragLeave={() =>
+                                                setDragOverCompletezBlankKey(null)
+                                              }
+                                              onDrop={(e) => {
+                                                e.preventDefault();
+                                                setDragOverCompletezBlankKey(null);
+                                                if (!draggedCompletezPayload) return;
+                                                assignCompletezBlank(
+                                                  blankKey,
+                                                  draggedCompletezPayload.word,
+                                                  draggedCompletezPayload.fromBlankKey,
+                                                );
+                                                setDraggedCompletezPayload(null);
+                                              }}
+                                              className="inline-flex items-center align-middle"
+                                            >
+                                              {val ? (
+                                                <span
+                                                  draggable
+                                                  onDragStart={() =>
+                                                    setDraggedCompletezPayload({
+                                                      word: val,
+                                                      fromBlankKey: blankKey,
+                                                    })
+                                                  }
+                                                  onDragEnd={() => {
+                                                    setDraggedCompletezPayload(null);
+                                                    setDragOverCompletezBlankKey(null);
+                                                  }}
+                                                  onClick={() => {
+                                                    if (selectedCompletezWord) {
+                                                      assignCompletezBlank(
+                                                        blankKey,
+                                                        selectedCompletezWord,
+                                                      );
+                                                    } else {
+                                                      setActiveCompletezBlankKey((prev) =>
+                                                        prev === blankKey ? null : blankKey,
+                                                      );
+                                                    }
+                                                  }}
+                                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-md border cursor-grab active:cursor-grabbing ${
+                                                    isChecked
+                                                      ? isBlankCorrect
+                                                        ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                                                        : 'border-red-400 bg-red-50 text-red-800'
+                                                      : isOver
+                                                        ? 'border-blue-600 bg-blue-100 text-blue-900'
+                                                        : 'border-blue-300 bg-blue-50 text-blue-900'
+                                                  }`}
+                                                >
+                                                  <span>{val}</span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setResponses((prev) => {
+                                                        const nextMap = {
+                                                          ...(prev.completez || {}),
+                                                        };
+                                                        delete nextMap[blankKey];
+                                                        return { ...prev, completez: nextMap };
+                                                      });
+                                                    }}
+                                                    aria-label="Return word to bank"
+                                                    className="text-zinc-500 hover:text-zinc-900"
+                                                  >
+                                                    <X className="w-3 h-3" />
+                                                  </button>
+                                                </span>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (selectedCompletezWord) {
+                                                      assignCompletezBlank(
+                                                        blankKey,
+                                                        selectedCompletezWord,
+                                                      );
+                                                    } else {
+                                                      setActiveCompletezBlankKey((prev) =>
+                                                        prev === blankKey ? null : blankKey,
+                                                      );
+                                                    }
+                                                  }}
+                                                  className={`min-w-[82px] px-2.5 py-0.5 text-xs font-medium rounded-md border border-dashed transition-colors ${
+                                                    isOver ||
+                                                    isActiveBlank ||
+                                                    selectedCompletezWord
+                                                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                                      : 'border-zinc-300 bg-zinc-50 text-zinc-400 hover:border-blue-400'
+                                                  }`}
+                                                >
+                                                  {selectedCompletezWord
+                                                    ? selectedCompletezWord
+                                                    : isActiveBlank
+                                                      ? 'pick word'
+                                                      : '___'}
+                                                </button>
+                                              )}
+                                            </span>
+                                          </React.Fragment>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {isChecked && (
+                                      <div
+                                        className={`flex items-center gap-1.5 text-xs font-medium ${
+                                          allCorrect ? 'text-emerald-700' : 'text-red-700'
+                                        }`}
+                                      >
+                                        {allCorrect ? (
+                                          <>
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            <span>Correct</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <XCircle className="w-3.5 h-3.5" />
+                                            <span>
+                                              Expected: {expectedAnswers.join(' / ')}
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => markChecked('completez')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Complétez
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2C. ASSOCIATION (Optional French-French) */}
+                    {sec.key === 'association' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.association.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No French associations added yet.
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-xs text-zinc-500">
+                              Click a French word on the left, then click its French definition on the right.
+                            </p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div className="space-y-2.5">
+                                {chapter.exercises.association.map((item) => {
+                                  const chosenDesc =
+                                    responses.association?.[item.id] || '';
+                                  const isSelected = selectedAssocWordId === item.id;
+                                  const correct =
+                                    isChecked &&
+                                    normalizeFrenchAnswer(chosenDesc) ===
+                                      normalizeFrenchAnswer(item.descriptionFr);
+
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      onClick={() =>
+                                        setSelectedAssocWordId((prev) =>
+                                          prev === item.id ? null : item.id,
+                                        )
+                                      }
+                                      role="button"
+                                      tabIndex={0}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          setSelectedAssocWordId((prev) =>
+                                            prev === item.id ? null : item.id,
+                                          );
+                                        }
+                                      }}
+                                      className={`p-3 rounded-lg border space-y-2 cursor-pointer transition-colors ${
+                                        isSelected
+                                          ? 'border-blue-600 bg-blue-50/70'
+                                          : isChecked
+                                            ? correct
+                                              ? 'border-emerald-300 bg-emerald-50/50'
+                                              : 'border-red-300 bg-red-50/50'
+                                            : 'border-zinc-200 hover:bg-zinc-50'
+                                      }`}
+                                    >
+                                      <div className="font-serif text-sm font-semibold text-zinc-900">
+                                        {item.word}
+                                      </div>
+                                      <select
+                                        value={chosenDesc}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) =>
+                                          setResponses((prev) => ({
+                                            ...prev,
+                                            association: {
+                                              ...prev.association,
+                                              [item.id]: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full text-xs px-2 py-1.5 border border-zinc-200 rounded bg-white"
+                                      >
+                                        <option value="">Choisir une description...</option>
+                                        {shuffledAssocDescriptions.map((desc) => (
+                                          <option key={desc} value={desc}>
+                                            {desc}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="space-y-2.5">
+                                {shuffledAssocDescriptions.map((desc) => (
+                                  <button
+                                    key={desc}
+                                    type="button"
+                                    onClick={() => {
+                                      if (!selectedAssocWordId) return;
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        association: {
+                                          ...prev.association,
+                                          [selectedAssocWordId]: desc,
+                                        },
+                                      }));
+                                      setSelectedAssocWordId(null);
+                                    }}
+                                    className={`w-full p-3 text-left text-xs leading-relaxed rounded-lg border transition-colors ${
+                                      selectedAssocWordId
+                                        ? 'border-blue-300 bg-blue-50/30 hover:bg-blue-50'
+                                        : 'border-zinc-200 bg-white text-zinc-700'
+                                    }`}
+                                  >
+                                    {desc}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => markChecked('association')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Associations
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2D. CATEGORIES (Optional Drag & Drop) */}
+                    {sec.key === 'categories' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.categories.items.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No words added for categorization yet.
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-xs text-zinc-500">
+                              Drag and drop each word into its matching category below (or click a word, then click a category box).
+                            </p>
+
+                            <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-lg">
+                              <div className="text-[11px] font-medium text-zinc-500 mb-2">
+                                Word Pool
+                              </div>
+                              <div className="flex flex-wrap gap-2 min-h-[36px]">
+                                {chapter.exercises.categories.items
+                                  .filter((item) => !responses.categories?.[item.id])
+                                  .map((item) => {
+                                    const selected = selectedCategoryWordId === item.id;
+                                    return (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        draggable
+                                        onDragStart={() =>
+                                          setDraggedCategoryWordId(item.id)
+                                        }
+                                        onDragEnd={() => {
+                                          setDraggedCategoryWordId(null);
+                                          setDragOverCategory(null);
+                                        }}
+                                        onClick={() =>
+                                          setSelectedCategoryWordId((prev) =>
+                                            prev === item.id ? null : item.id,
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border cursor-grab active:cursor-grabbing transition-colors ${
+                                          selected
+                                            ? 'bg-blue-700 text-white border-blue-700'
+                                            : 'bg-white text-zinc-800 border-zinc-200 hover:border-blue-400'
+                                        }`}
+                                      >
+                                        <GripVertical className="w-3 h-3 opacity-50" />
+                                        {item.word}
+                                      </button>
+                                    );
+                                  })}
+                                {chapter.exercises.categories.items.every(
+                                  (item) => !!responses.categories?.[item.id],
+                                ) && (
+                                  <span className="text-xs text-zinc-400 italic">
+                                    All words placed in categories.
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                              {chapter.exercises.categories.categoryNames.map((catName) => {
+                                const placedItems =
+                                  chapter.exercises.categories.items.filter(
+                                    (item) => responses.categories?.[item.id] === catName,
+                                  );
+                                const isOver = dragOverCategory === catName;
+
+                                return (
+                                  <div
+                                    key={catName}
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      setDragOverCategory(catName);
+                                    }}
+                                    onDragLeave={() => setDragOverCategory(null)}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      const wordId = draggedCategoryWordId;
+                                      setDragOverCategory(null);
+                                      setDraggedCategoryWordId(null);
+                                      if (!wordId) return;
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        categories: {
+                                          ...prev.categories,
+                                          [wordId]: catName,
+                                        },
+                                      }));
+                                    }}
+                                    onClick={() => {
+                                      if (!selectedCategoryWordId) return;
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        categories: {
+                                          ...prev.categories,
+                                          [selectedCategoryWordId]: catName,
+                                        },
+                                      }));
+                                      setSelectedCategoryWordId(null);
+                                    }}
+                                    className={`p-4 rounded-xl border min-h-[130px] transition-colors ${
+                                      isOver || selectedCategoryWordId
+                                        ? 'border-blue-400 bg-blue-50/40'
+                                        : 'border-zinc-200 bg-white'
+                                    }`}
+                                  >
+                                    <div className="text-xs font-semibold text-zinc-900 pb-2 mb-3 border-b border-zinc-100">
+                                      {catName}
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                      {placedItems.map((item) => {
+                                        const correct = item.category === catName;
+                                        return (
+                                          <div
+                                            key={item.id}
+                                            draggable
+                                            onDragStart={() =>
+                                              setDraggedCategoryWordId(item.id)
+                                            }
+                                            onClick={(e) => e.stopPropagation()}
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border ${
+                                              isChecked
+                                                ? correct
+                                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                                  : 'bg-red-50 border-red-300 text-red-800'
+                                                : 'bg-zinc-50 border-zinc-200 text-zinc-800'
+                                            }`}
+                                          >
+                                            <span>{item.word}</span>
+                                            {isChecked &&
+                                              (correct ? (
+                                                <CheckCircle2 className="w-3 h-3" />
+                                              ) : (
+                                                <XCircle className="w-3 h-3" />
+                                              ))}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setResponses((prev) => {
+                                                  const nextCats = { ...prev.categories };
+                                                  delete nextCats[item.id];
+                                                  return { ...prev, categories: nextCats };
+                                                })
+                                              }
+                                              aria-label={`Remove ${item.word} from ${catName}`}
+                                              className="text-zinc-400 hover:text-zinc-900 ml-0.5"
+                                            >
+                                              ×
+                                            </button>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => markChecked('categories')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Categories
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 3. EXPRESSIONS UTILES */}
+                    {sec.key === 'usefulExpressions' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.usefulExpressions.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No useful expressions added yet.
+                          </p>
+                        ) : (
+                          <>
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setHideExpressionsEn((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                              >
+                                {hideExpressionsEn ? (
+                                  <Eye className="w-3.5 h-3.5" />
+                                ) : (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                )}
+                                {hideExpressionsEn
+                                  ? 'Reveal Translations'
+                                  : 'Hide Translations to Study'}
+                              </button>
+                            </div>
+                            <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-lg overflow-hidden">
+                              {chapter.exercises.usefulExpressions.map((exp) => (
+                                <div
+                                  key={exp.id}
+                                  className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-2 items-baseline bg-white"
+                                >
+                                  <div className="sm:col-span-4 font-serif text-base font-medium text-zinc-900">
+                                    {exp.french}
+                                  </div>
+                                  <div className="sm:col-span-4 text-sm text-blue-800 font-medium">
+                                    {hideExpressionsEn ? '••••••' : exp.english}
+                                  </div>
+                                  <div className="sm:col-span-4 text-xs text-zinc-600 leading-relaxed">
+                                    {exp.note ? <RichInlineText text={exp.note} /> : ''}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 4A. GRAMMAIRE (Context in English, Tables, Lists & Examples) */}
+                    {sec.key === 'grammarLesson' && (
+                      <div className="space-y-6">
+                        {chapter.exercises.grammarLesson.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No grammar notes added yet.
+                          </p>
+                        ) : (
+                          chapter.exercises.grammarLesson.map((topic) => {
+                            const topicBlocks = getGrammarTopicBlocks(topic);
+                            const visibleExamples = topic.examples.filter(
+                              (ex) => ex.fr.trim().length > 0 || ex.en.trim().length > 0,
+                            );
+
+                            return (
+                              <div
+                                key={topic.id}
+                                className="p-5 border border-zinc-200/80 rounded-xl space-y-4 bg-zinc-50/40"
+                              >
+                                {topic.title.trim().length > 0 && (
+                                  <h5 className="font-serif text-lg font-semibold text-zinc-900">
+                                    <RichInlineText text={topic.title} />
+                                  </h5>
+                                )}
+
+                                <ContentBlocksRenderer blocks={topicBlocks} />
+
+                                {visibleExamples.length > 0 && (
+                                  <div className="space-y-2 pt-1">
+                                    <div className="text-xs font-medium text-zinc-500">
+                                      Examples
+                                    </div>
+                                    <div className="space-y-2">
+                                      {visibleExamples.map((ex) => (
+                                        <div
+                                          key={ex.id}
+                                          className="px-3.5 py-2.5 bg-white border border-zinc-200 rounded-lg"
+                                        >
+                                          <div className="font-serif text-sm font-medium text-zinc-900">
+                                            <RichInlineText text={ex.fr} />
+                                          </div>
+                                          <div className="text-xs text-zinc-600 mt-0.5">
+                                            <RichInlineText text={ex.en} />
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+
+                    {/* 4B. PRATIQUE (Fill-in-the-blank default + flexible styles) */}
+                    {sec.key === 'grammarExercises' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.grammarExercises.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No practice exercises added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.grammarExercises.map((item, i) => {
+                              const style = item.style || 'fillBlank';
+
+                              if (style === 'multipleChoice') {
+                                const val = responses.grammarExercises?.[item.id] || '';
+                                const correct =
+                                  normalizeFrenchAnswer(val) ===
+                                  normalizeFrenchAnswer(item.answer);
+                                const parts = splitSentenceBlanks(item.sentenceWithBlank);
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                  >
+                                    <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5">
+                                      <span className="font-mono text-xs text-zinc-400 mr-1">
+                                        {i + 1}.
+                                      </span>
+                                      <span>{parts[0]}</span>
+                                      <span className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-md">
+                                        {(item.options || []).map((opt) => (
+                                          <button
+                                            key={opt}
+                                            type="button"
+                                            onClick={() =>
+                                              setResponses((prev) => ({
+                                                ...prev,
+                                                grammarExercises: {
+                                                  ...prev.grammarExercises,
+                                                  [item.id]: opt,
+                                                },
+                                              }))
+                                            }
+                                            className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                                              val === opt
+                                                ? 'bg-blue-700 text-white'
+                                                : 'text-zinc-700 hover:bg-white'
+                                            }`}
+                                          >
+                                            {opt}
+                                          </button>
+                                        ))}
+                                      </span>
+                                      <span>{parts.slice(1).join('___')}</span>
+                                      {item.hint && (
+                                        <span className="text-xs text-zinc-500 ml-1">
+                                          ({item.hint})
+                                        </span>
+                                      )}
+                                    </div>
+                                    {isChecked && (
+                                      <div
+                                        className={`flex items-center gap-1.5 text-xs font-medium ${
+                                          correct ? 'text-emerald-700' : 'text-red-700'
+                                        }`}
+                                      >
+                                        {correct ? (
+                                          <>
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            <span>Correct</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <XCircle className="w-3.5 h-3.5" />
+                                            <span>Expected: {item.answer}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+
+                              if (style === 'rewrite') {
+                                const val = responses.grammarExercises?.[item.id] || '';
+                                const correct =
+                                  normalizeFrenchAnswer(val) ===
+                                  normalizeFrenchAnswer(item.answer);
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                  >
+                                    <div className="text-sm text-zinc-900">
+                                      <span className="font-mono text-xs text-zinc-400 mr-2">
+                                        {i + 1}.
+                                      </span>
+                                      <span className="font-medium">
+                                        {item.sentenceWithBlank}
+                                      </span>
+                                      {item.hint && (
+                                        <span className="text-xs text-zinc-500 ml-2">
+                                          ({item.hint})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={val}
+                                      onChange={(e) =>
+                                        setResponses((prev) => ({
+                                          ...prev,
+                                          grammarExercises: {
+                                            ...prev.grammarExercises,
+                                            [item.id]: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      placeholder="Écrivez votre réponse..."
+                                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                    />
+                                    {isChecked && (
+                                      <div
+                                        className={`flex items-center gap-1.5 text-xs font-medium ${
+                                          correct ? 'text-emerald-700' : 'text-red-700'
+                                        }`}
+                                      >
+                                        {correct ? (
+                                          <>
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            <span>Correct</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <XCircle className="w-3.5 h-3.5" />
+                                            <span>Expected: {item.answer}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+
+                              // Default fillBlank style (supports 1 or multiple ___ blanks)
+                              const parts = splitSentenceBlanks(item.sentenceWithBlank);
+                              const expectedAnswers = getExpectedBlankAnswers(
+                                item.sentenceWithBlank,
+                                item.answer,
+                                item.answers,
+                              );
+                              const blankCorrectness = expectedAnswers.map((expAns, bIdx) => {
+                                const blankKey = getBlankResponseKey(item.id, bIdx);
+                                const val = responses.grammarExercises?.[blankKey] || '';
+                                return (
+                                  normalizeFrenchAnswer(val) ===
+                                  normalizeFrenchAnswer(expAns)
+                                );
+                              });
+                              const allCorrect = blankCorrectness.every(Boolean);
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2"
+                                >
+                                  <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs text-zinc-400 mr-1">
+                                      {i + 1}.
+                                    </span>
+                                    {parts.map((seg, segIdx) => {
+                                      if (segIdx === parts.length - 1) {
+                                        return <span key={segIdx}>{seg}</span>;
+                                      }
+                                      const blankKey = getBlankResponseKey(item.id, segIdx);
+                                      const val = responses.grammarExercises?.[blankKey] || '';
+                                      return (
+                                        <React.Fragment key={segIdx}>
+                                          <span>{seg}</span>
+                                          <input
+                                            type="text"
+                                            value={val}
+                                            onChange={(e) =>
+                                              setResponses((prev) => ({
+                                                ...prev,
+                                                grammarExercises: {
+                                                  ...prev.grammarExercises,
+                                                  [blankKey]: e.target.value,
+                                                },
+                                              }))
+                                            }
+                                            placeholder="..."
+                                            className="w-36 px-2.5 py-1 text-xs font-medium border border-blue-300 rounded bg-blue-50/20 focus:outline-none focus:border-blue-600"
+                                          />
+                                        </React.Fragment>
+                                      );
+                                    })}
+                                    {item.hint && (
+                                      <span className="text-xs text-zinc-500 ml-1">
+                                        ({item.hint})
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-center gap-1.5 text-xs font-medium ${
+                                        allCorrect ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {allCorrect ? (
+                                        <>
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          <span>Correct</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <XCircle className="w-3.5 h-3.5" />
+                                          <span>
+                                            Expected: {expectedAnswers.join(' / ')}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('grammarExercises')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Pratique
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 4C. TRANSFORMATION (Optional) */}
+                    {sec.key === 'transformation' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.transformation.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No transformation exercises added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.transformation.map((item, i) => {
+                              const val = responses.transformation?.[item.id] || '';
+                              const correct =
+                                normalizeFrenchAnswer(val) ===
+                                normalizeFrenchAnswer(item.targetAnswer);
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                >
+                                  <div className="text-xs font-medium text-blue-700">
+                                    {i + 1}. {item.instruction}
+                                  </div>
+                                  <div className="font-serif text-base text-zinc-900">
+                                    {item.sourceSentence}
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={val}
+                                    onChange={(e) =>
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        transformation: {
+                                          ...prev.transformation,
+                                          [item.id]: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    placeholder="Écrivez la phrase transformée..."
+                                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                  />
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-center gap-1.5 text-xs font-medium ${
+                                        correct ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {correct ? (
+                                        <>
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          <span>Correct</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <XCircle className="w-3.5 h-3.5" />
+                                          <span>Expected: {item.targetAnswer}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('transformation')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Transformations
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 4D. FORME CORRECTE (Optional) */}
+                    {sec.key === 'chooseForm' && (
+                      <div className="space-y-4">
+                        {chapter.exercises.chooseForm.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No form choice items added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.chooseForm.map((item, i) => {
+                              const parts = splitSentenceBlanks(item.sentenceWithBlank);
+                              const val = responses.chooseForm?.[item.id] || '';
+                              const correct =
+                                normalizeFrenchAnswer(val) ===
+                                normalizeFrenchAnswer(item.correctOption);
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                >
+                                  <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs text-zinc-400 mr-1">
+                                      {i + 1}.
+                                    </span>
+                                    <span>{parts[0]}</span>
+                                    <span className="inline-flex items-center gap-1 bg-zinc-100 p-1 rounded-md">
+                                      {item.options.map((opt) => (
+                                        <button
+                                          key={opt}
+                                          type="button"
+                                          onClick={() =>
+                                            setResponses((prev) => ({
+                                              ...prev,
+                                              chooseForm: {
+                                                ...prev.chooseForm,
+                                                [item.id]: opt,
+                                              },
+                                            }))
+                                          }
+                                          className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                                            val === opt
+                                              ? 'bg-blue-700 text-white'
+                                              : 'text-zinc-700 hover:bg-white'
+                                          }`}
+                                        >
+                                          {opt}
+                                        </button>
+                                      ))}
+                                    </span>
+                                    <span>{parts.slice(1).join('___')}</span>
+                                  </div>
+
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-start gap-1.5 text-xs font-medium ${
+                                        correct ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {correct ? (
+                                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                                      ) : (
+                                        <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                                      )}
+                                      <div>
+                                        <span>
+                                          {correct
+                                            ? 'Correct'
+                                            : `Incorrect — Expected: ${item.correctOption}`}
+                                        </span>
+                                        {item.explanation && (
+                                          <span className="text-zinc-600 font-normal ml-2">
+                                            ({item.explanation})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('chooseForm')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Form Choices
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 5. PRODUCTION ECRITE (AI-Checked) */}
+                    {sec.key === 'written' && (
+                      <div className="space-y-5">
+                        {chapter.exercises.written.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No writing exercises added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.written.map((item, i) => {
+                              const val = responses.written?.[item.id] || '';
+                              const wc = countWords(val);
+                              const minW = item.minWords || 20;
+                              const maxW = item.maxWords;
+                              const showModel = !!revealedModels[item.id];
+                              const aiFeedback = responses.writtenFeedback?.[item.id];
+                              const isChecking = !!aiCheckingIds[item.id];
+                              const aiError = aiErrors[item.id];
+
+                              const targetLabel = maxW
+                                ? `${wc} / ${minW}–${maxW} words`
+                                : `${wc} / ${minW}+ words`;
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-3"
+                                >
+                                  <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <p className="text-sm font-medium text-zinc-900">
+                                      <span className="font-mono text-xs text-zinc-400 mr-2">
+                                        Exercice {i + 1}.
+                                      </span>
+                                      {item.prompt}
+                                    </p>
+                                    <span
+                                      className={`text-xs font-mono tabular-nums shrink-0 ${
+                                        wc >= minW ? 'text-emerald-700' : 'text-zinc-500'
+                                      }`}
+                                    >
+                                      {targetLabel}
+                                    </span>
+                                  </div>
+
+                                  {item.guidance && (
+                                    <p className="text-xs text-zinc-500">{item.guidance}</p>
+                                  )}
+
+                                  <textarea
+                                    rows={4}
+                                    value={val}
+                                    onChange={(e) =>
+                                      setResponses((prev) => ({
+                                        ...prev,
+                                        written: { ...prev.written, [item.id]: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Rédigez votre texte en français ici..."
+                                    className="w-full px-3.5 py-2.5 text-sm text-zinc-700 leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                  />
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={isChecking}
+                                      onClick={() => handleCheckWrittenItemWithAi(item.id)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors"
+                                    >
+                                      {isChecking ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                      )}
+                                      {isChecking ? 'Checking...' : 'Check with AI'}
+                                    </button>
+
+                                    {item.modelResponse && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setRevealedModels((prev) => ({
+                                            ...prev,
+                                            [item.id]: !prev[item.id],
+                                          }))
+                                        }
+                                        className="text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:underline px-2 py-1"
+                                      >
+                                        {showModel ? 'Hide Model Text' : 'Show Model Text'}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {aiError && (
+                                    <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                                      {aiError}
+                                    </div>
+                                  )}
+
+                                  {aiFeedback && <AiFeedbackCard feedback={aiFeedback} />}
+
+                                  {showModel && item.modelResponse && (
+                                    <div className="mt-2 p-3 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-zinc-700 whitespace-pre-line">
+                                      {item.modelResponse}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                markChecked('written').then(() =>
+                                  setSavingNotice('Written exercises saved'),
+                                )
+                              }
+                              className="px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+                            >
+                              Save Written Exercises
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 6. AFTER-CHAPTER ARTICLE & NOTES */}
+                    {sec.key === 'afterArticle' && (
+                      <div className="space-y-4">
+                        {!chapter.exercises.afterArticle ||
+                        chapter.exercises.afterArticle.blocks.length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No after-chapter article content added yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-4">
+                            {chapter.exercises.afterArticle.title && (
+                              <h5 className="font-serif text-xl font-semibold text-zinc-900">
+                                <RichInlineText
+                                  text={chapter.exercises.afterArticle.title}
+                                />
+                              </h5>
+                            )}
+                            <ContentBlocksRenderer
+                              blocks={chapter.exercises.afterArticle.blocks}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

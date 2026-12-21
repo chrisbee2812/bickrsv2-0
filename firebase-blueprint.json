@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Learner profile stored under their own UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "A French learning book chapter with interlinear English alignment and configurable end-of-chapter exercises.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "level": {
+          "type": "string",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"],
+          "maxLength": 4
+        },
+        "part": {
+          "type": "number",
+          "enum": [1, 2]
+        },
+        "chapterNumber": {
+          "type": "number"
+        },
+        "frenchRawText": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "englishRawText": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "paragraphs": {
+          "type": "array",
+          "description": "Aligned paragraph objects containing word/phrase tokens with French and English glosses."
+        },
+        "enabledSections": {
+          "type": "object",
+          "description": "Boolean flags toggling each of the 13 exercise sections."
+        },
+        "exercises": {
+          "type": "object",
+          "description": "Structured content for the 13 end-of-chapter exercise sections."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the chapter is published read-only for readers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subtitle",
+        "level",
+        "part",
+        "chapterNumber",
+        "frenchRawText",
+        "englishRawText",
+        "paragraphs",
+        "enabledSections",
+        "exercises",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChapterProgress": {
+      "title": "ChapterProgress",
+      "description": "Learner answers and completed exercise sections for a chapter.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "responses": {
+          "type": "object",
+          "description": "User responses keyed by exercise section."
+        },
+        "completedSections": {
+          "type": "array",
+          "description": "List of completed section identifiers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "chapterId",
+        "responses",
+        "completedSections",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookMetadata": {
+      "title": "BookMetadata",
+      "description": "Custom title for each CEFR level part book (e.g. A1-1 through C2-2).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(A1|A2|B1|B2|C1|C2)-[12]$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "introSections": {
+          "type": "array",
+          "description": "Ordered introduction sections containing subheading, paragraph, list, table, and dual-reading blocks."
+        },
+        "appendixSections": {
+          "type": "array",
+          "description": "Ordered appendix sections (e.g. Appendix A, B, C) containing subheading, paragraph, list, table, and dual-reading blocks."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the book metadata is published read-only for readers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "bookKey", "title", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BookMetadata" },
+      "description": "Published book titles and introductions (read-only for readers, editable only by the author)."
+    },
+    "/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Published French book chapters (read-only for readers, editable only by the author)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile document owned by userId."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BookMetadata" },
+      "description": "Legacy author-private book titles for each A1-1 through C2-2 level part."
+    },
+    "/users/{userId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Legacy author-private French book chapters."
+    },
+    "/users/{userId}/progress/{chapterId}": {
+      "schema": { "$ref": "#/entities/ChapterProgress" },
+      "description": "Learner exercise responses and progress for chapterId."
+    }
+  }
+}

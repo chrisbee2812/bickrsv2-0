@@ -1,0 +1,949 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { BookMarked, BookOpen, Check, FileText, GraduationCap, Layers, Pencil, Plus, Sparkles, X } from 'lucide-react';
+import { auth, signInWithGoogle, signOutUser, testConnection } from '../firebase';
+import {
+  EXERCISE_SECTIONS,
+  LEVEL_PARTS,
+  type BookIntroSection,
+  type CefrLevel,
+  type Chapter,
+  type ChapterResponses,
+  type ExerciseSectionKey,
+  type PartNumber,
+} from '../types';
+import { createEmptyChapter } from '../utils/textAlignment';
+import { buildSampleA1Chapter } from '../data/sampleChapters';
+import {
+  deleteUserChapter,
+  ensureUserProfile,
+  fetchChapterProgress,
+  fetchPublishedBooksData,
+  fetchPublishedChapters,
+  isAuthorUser,
+  saveBookAppendixSections,
+  saveBookIntroSections,
+  saveBookTitle,
+  saveChapterProgress,
+  saveUserChapter,
+  syncLegacyAuthorContent,
+} from '../services/firestoreChapters';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { CurriculumSidebar } from '../components/CurriculumSidebar';
+import { ChapterReader } from '../components/ChapterReader';
+import { ChapterQuiz } from '../components/ChapterQuiz';
+import { ChapterEditor } from '../components/ChapterEditor';
+import { FrenchAccentBar } from '../components/FrenchAccentBar';
+import { BookIntroView } from '../components/BookIntroView';
+import './french.css';
+
+type WorkspaceMode = 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
+
+function WorkbookShell() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [booksData, setBooksData] = useState<
+    Record<
+      string,
+      {
+        title: string;
+        introSections: BookIntroSection[];
+        appendixSections: BookIntroSection[];
+      }
+    >
+  >({});
+  const [editingBookTitle, setEditingBookTitle] = useState(false);
+  const [bookTitleDraft, setBookTitleDraft] = useState('');
+  const [savingBookMeta, setSavingBookMeta] = useState(false);
+
+  const [loadingChapters, setLoadingChapters] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [selectedLevelPartKey, setSelectedLevelPartKey] = useState<string>('A1-1');
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const [mode, setMode] = useState<WorkspaceMode>('reader');
+  const [showTranslation, setShowTranslation] = useState(true);
+
+  // Editor state
+  const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
+  const [isNewChapter, setIsNewChapter] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Progress state for active chapter
+  const [chapterResponses, setChapterResponses] = useState<ChapterResponses>({});
+  const [completedSections, setCompletedSections] = useState<ExerciseSectionKey[]>([]);
+
+  const isAuthor = useMemo(() => isAuthorUser(user), [user]);
+
+  const loadWorkbook = useCallback(async (currentUser: User | null) => {
+    setLoadingChapters(true);
+    setSyncError(null);
+    const attemptLoad = async () => {
+      if (currentUser) {
+        await ensureUserProfile(currentUser);
+        if (isAuthorUser(currentUser)) {
+          await syncLegacyAuthorContent(currentUser.uid);
+        }
+      }
+      return Promise.all([
+        fetchPublishedChapters(),
+        fetchPublishedBooksData(),
+      ]);
+    };
+
+    try {
+      let result: [
+        Chapter[],
+        Record<
+          string,
+          {
+            title: string;
+            introSections: BookIntroSection[];
+            appendixSections: BookIntroSection[];
+          }
+        >,
+      ];
+      try {
+        result = await attemptLoad();
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+        if (msg.includes('offline') || msg.includes('unavailable')) {
+          await new Promise((r) => setTimeout(r, 1200));
+          result = await attemptLoad();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const [list, books] = result;
+      setChapters(list);
+      setBooksData(books);
+      if (list.length > 0) {
+        setSelectedChapterId((prev) =>
+          prev && list.some((c) => c.id === prev) ? prev : list[0].id,
+        );
+        setSelectedLevelPartKey((prev) => prev || `${list[0].level}-${list[0].part}`);
+        setMode((prev) => (prev === 'editor' && !isAuthorUser(currentUser) ? 'reader' : prev));
+      } else {
+        setMode((prev) => (prev === 'intro' || prev === 'appendix' ? prev : 'library'));
+      }
+    } catch (err) {
+      setSyncError(
+        err instanceof Error
+          ? err.message
+          : 'Could not reach Cloud Firestore. Please check your connection and retry.',
+      );
+    } finally {
+      setLoadingChapters(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    testConnection();
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+      if (!isAuthorUser(currentUser)) {
+        setEditingChapter(null);
+        setEditingBookTitle(false);
+      }
+      await loadWorkbook(currentUser);
+    });
+    return unsubscribe;
+  }, [loadWorkbook]);
+
+  const activeChapter = useMemo(
+    () => chapters.find((c) => c.id === selectedChapterId) || null,
+    [chapters, selectedChapterId],
+  );
+
+  // Load progress when switching chapters
+  useEffect(() => {
+    if (!authReady || !user || !activeChapter) {
+      setChapterResponses({});
+      setCompletedSections([]);
+      return;
+    }
+    let cancelled = false;
+    fetchChapterProgress(user.uid, activeChapter.id).then((progress) => {
+      if (cancelled) return;
+      if (progress) {
+        setChapterResponses(progress.responses || {});
+        setCompletedSections(progress.completedSections || []);
+      } else {
+        setChapterResponses({});
+        setCompletedSections([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, activeChapter]);
+
+  const activeLevelPartMeta = useMemo(
+    () => LEVEL_PARTS.find((lp) => lp.key === selectedLevelPartKey) || LEVEL_PARTS[0],
+    [selectedLevelPartKey],
+  );
+
+  const chaptersInSelectedPart = useMemo(
+    () =>
+      chapters
+        .filter(
+          (c) =>
+            c.level === activeLevelPartMeta.level && c.part === activeLevelPartMeta.part,
+        )
+        .sort((a, b) => a.chapterNumber - b.chapterNumber),
+    [chapters, activeLevelPartMeta],
+  );
+
+  const enabledQuizCount = useMemo(() => {
+    if (!activeChapter) return 0;
+    return EXERCISE_SECTIONS.filter((s) => activeChapter.enabledSections[s.key]).length;
+  }, [activeChapter]);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+    }
+  };
+
+  const handleStartNewChapter = useCallback(
+    (level: CefrLevel = activeLevelPartMeta.level, part: PartNumber = activeLevelPartMeta.part) => {
+      if (!user || !isAuthor) return;
+      const existingInPart = chapters.filter((c) => c.level === level && c.part === part);
+      const nextNum =
+        existingInPart.length > 0
+          ? Math.max(...existingInPart.map((c) => c.chapterNumber)) + 1
+          : 1;
+      const draft = createEmptyChapter(user.uid, level, part, nextNum);
+      setSelectedLevelPartKey(`${level}-${part}`);
+      setEditingChapter(draft);
+      setIsNewChapter(true);
+      setMode('editor');
+    },
+    [user, isAuthor, chapters, activeLevelPartMeta],
+  );
+
+  const handleEditActiveChapter = () => {
+    if (!activeChapter || !isAuthor) return;
+    setEditingChapter(structuredClone(activeChapter));
+    setIsNewChapter(false);
+    setMode('editor');
+  };
+
+  const handleSaveChapter = async (chapterToSave: Chapter) => {
+    if (!user || !isAuthor) return;
+    setIsSaving(true);
+    try {
+      const saved = await saveUserChapter(user.uid, chapterToSave, isNewChapter);
+      setChapters((prev) => {
+        const exists = prev.some((c) => c.id === saved.id);
+        return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
+      });
+      setSelectedChapterId(saved.id);
+      setSelectedLevelPartKey(`${saved.level}-${saved.part}`);
+      setEditingChapter(null);
+      setIsNewChapter(false);
+      setMode('reader');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteChapter = async (chapterId: string) => {
+    if (!user || !isAuthor) return;
+    setIsSaving(true);
+    try {
+      await deleteUserChapter(user.uid, chapterId);
+      const remaining = chapters.filter((c) => c.id !== chapterId);
+      setChapters(remaining);
+      setEditingChapter(null);
+      setSelectedChapterId(remaining[0]?.id || null);
+      setMode(remaining.length > 0 ? 'reader' : 'library');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleLoadSampleChapter = async () => {
+    if (!user || !isAuthor) return;
+    setIsSaving(true);
+    try {
+      const sample = buildSampleA1Chapter(user.uid);
+      const saved = await saveUserChapter(user.uid, sample, true);
+      setChapters((prev) => [...prev, saved]);
+      setSelectedChapterId(saved.id);
+      setSelectedLevelPartKey('A1-1');
+      setMode('reader');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveProgress = async (
+    nextResponses: ChapterResponses,
+    nextCompleted: ExerciseSectionKey[],
+  ) => {
+    if (!activeChapter) return;
+    setChapterResponses(nextResponses);
+    setCompletedSections(nextCompleted);
+    if (user) {
+      await saveChapterProgress(user.uid, activeChapter.id, nextResponses, nextCompleted);
+    }
+  };
+
+  const handleSaveBookTitle = async () => {
+    if (!user || !isAuthor) return;
+    setSavingBookMeta(true);
+    try {
+      const savedTitle = await saveBookTitle(
+        user.uid,
+        activeLevelPartMeta.key,
+        bookTitleDraft,
+      );
+      setBooksData((prev) => ({
+        ...prev,
+        [activeLevelPartMeta.key]: {
+          title: savedTitle,
+          introSections: prev[activeLevelPartMeta.key]?.introSections || [],
+          appendixSections: prev[activeLevelPartMeta.key]?.appendixSections || [],
+        },
+      }));
+      setEditingBookTitle(false);
+    } finally {
+      setSavingBookMeta(false);
+    }
+  };
+
+  const handleSaveBookIntroSections = async (sections: BookIntroSection[]) => {
+    if (!user || !isAuthor) return;
+    setSavingBookMeta(true);
+    try {
+      const currentTitle =
+        booksData[activeLevelPartMeta.key]?.title?.trim() || activeLevelPartMeta.subtitle;
+      const savedSections = await saveBookIntroSections(
+        user.uid,
+        activeLevelPartMeta.key,
+        currentTitle,
+        sections,
+      );
+      setBooksData((prev) => ({
+        ...prev,
+        [activeLevelPartMeta.key]: {
+          title: prev[activeLevelPartMeta.key]?.title || currentTitle,
+          introSections: savedSections,
+          appendixSections: prev[activeLevelPartMeta.key]?.appendixSections || [],
+        },
+      }));
+    } finally {
+      setSavingBookMeta(false);
+    }
+  };
+
+  const handleSaveBookAppendixSections = async (sections: BookIntroSection[]) => {
+    if (!user || !isAuthor) return;
+    setSavingBookMeta(true);
+    try {
+      const currentTitle =
+        booksData[activeLevelPartMeta.key]?.title?.trim() || activeLevelPartMeta.subtitle;
+      const savedSections = await saveBookAppendixSections(
+        user.uid,
+        activeLevelPartMeta.key,
+        currentTitle,
+        sections,
+      );
+      setBooksData((prev) => ({
+        ...prev,
+        [activeLevelPartMeta.key]: {
+          title: prev[activeLevelPartMeta.key]?.title || currentTitle,
+          introSections: prev[activeLevelPartMeta.key]?.introSections || [],
+          appendixSections: savedSections,
+        },
+      }));
+    } finally {
+      setSavingBookMeta(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAF9F6] flex flex-col">
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="sticky top-20 z-30 flex items-center justify-between gap-8 px-6 sm:px-8 py-3.5 bg-white/95 backdrop-blur border-b border-zinc-200">
+        <button
+          type="button"
+          onClick={() => setMode('library')}
+          className="font-serif text-lg font-semibold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 text-left"
+        >
+          Atelier Français
+        </button>
+
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600">
+          <button
+            type="button"
+            onClick={() => setMode('library')}
+            className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+              mode === 'library' ? 'text-zinc-900 underline underline-offset-4' : ''
+            }`}
+          >
+            Library
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('intro')}
+            className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+              mode === 'intro' ? 'text-zinc-900 underline underline-offset-4' : ''
+            }`}
+          >
+            Introduction
+          </button>
+          <button
+            type="button"
+            disabled={!activeChapter}
+            onClick={() => setMode('reader')}
+            className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+              mode === 'reader' ? 'text-zinc-900 underline underline-offset-4' : ''
+            }`}
+          >
+            Read Chapter
+          </button>
+          <button
+            type="button"
+            disabled={!activeChapter}
+            onClick={() => setMode('quiz')}
+            className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+              mode === 'quiz' ? 'text-zinc-900 underline underline-offset-4' : ''
+            }`}
+          >
+            Chapter Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('appendix')}
+            className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+              mode === 'appendix' ? 'text-zinc-900 underline underline-offset-4' : ''
+            }`}
+          >
+            Appendix
+          </button>
+          {isAuthor && (
+            <button
+              type="button"
+              disabled={!activeChapter}
+              onClick={handleEditActiveChapter}
+              className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+                mode === 'editor' && !isNewChapter ? 'text-zinc-900 underline underline-offset-4' : ''
+              }`}
+            >
+              Align &amp; Edit
+            </button>
+          )}
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isAuthor ? (
+            <button
+              type="button"
+              onClick={() => handleStartNewChapter()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Chapter
+            </button>
+          ) : !user ? (
+            <button
+              type="button"
+              onClick={handleSignIn}
+              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Sign In
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {authError && (
+        <div className="max-w-350 w-full mx-auto px-4 sm:px-8 pt-3">
+          <p className="text-xs font-medium text-red-700">{authError}</p>
+        </div>
+      )}
+
+      {/* Main Content Workspace */}
+      <main className="flex-1 max-w-350 w-full mx-auto px-4 sm:px-8 pt-6 mt-20 sm:pt-8 pb-24">
+        {!authReady || loadingChapters ? (
+          <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-sm text-zinc-500">
+            Loading French workbook...
+          </div>
+        ) : syncError ? (
+          <div className="bg-white border border-red-200 rounded-xl p-8 max-w-xl mx-auto text-center space-y-3">
+            <h2 className="font-serif text-xl font-semibold text-zinc-900">
+              Unable to connect to the workbook
+            </h2>
+            <p className="text-xs text-zinc-600">
+              Firestore could not be reached right now. Check your internet connection and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => loadWorkbook(user)}
+              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+            >
+              Retry Connection
+            </button>
+          </div>
+        ) : isAuthor && mode === 'editor' && editingChapter ? (
+          <ChapterEditor
+            initialChapter={editingChapter}
+            isNew={isNewChapter}
+            isSaving={isSaving}
+            onSave={handleSaveChapter}
+            onCancel={() => {
+              setEditingChapter(null);
+              setMode(activeChapter ? 'reader' : 'library');
+            }}
+            onDelete={!isNewChapter ? handleDeleteChapter : undefined}
+          />
+        ) : (
+          <div className="flex flex-col lg:flex-row gap-6 items-start">
+            <CurriculumSidebar
+              chapters={chapters}
+              booksData={booksData}
+              selectedLevelPartKey={selectedLevelPartKey}
+              selectedChapterId={selectedChapterId}
+              isIntroActive={mode === 'intro'}
+              isAppendixActive={mode === 'appendix'}
+              canEdit={isAuthor}
+              isSignedIn={Boolean(user)}
+              userName={user?.displayName || user?.email || 'Learner'}
+              onSelectLevelPart={(key) => {
+                setSelectedLevelPartKey(key);
+                setEditingBookTitle(false);
+                setMode('library');
+              }}
+              onSelectIntro={(key) => {
+                setSelectedLevelPartKey(key);
+                setEditingBookTitle(false);
+                setMode('intro');
+              }}
+              onSelectAppendix={(key) => {
+                setSelectedLevelPartKey(key);
+                setEditingBookTitle(false);
+                setMode('appendix');
+              }}
+              onSelectChapter={(ch) => {
+                setSelectedChapterId(ch.id);
+                setSelectedLevelPartKey(`${ch.level}-${ch.part}`);
+                setEditingBookTitle(false);
+                setMode('reader');
+              }}
+              onCreateChapterInPart={(lvl, part) => handleStartNewChapter(lvl, part)}
+              onSignIn={handleSignIn}
+              onSignOut={signOutUser}
+            />
+
+            <div className="flex-1 min-w-0 w-full space-y-6">
+              {/* Mobile Mode Switcher */}
+              <div className="flex md:hidden items-center gap-1 p-1 bg-zinc-100 rounded-lg overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setMode('library')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                    mode === 'library' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                  }`}
+                >
+                  Library
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('intro')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                    mode === 'intro' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                  }`}
+                >
+                  Intro
+                </button>
+                {activeChapter && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setMode('reader')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                        mode === 'reader' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                      }`}
+                    >
+                      Read
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('quiz')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                        mode === 'quiz' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                      }`}
+                    >
+                      Quiz ({enabledQuizCount})
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMode('appendix')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                    mode === 'appendix' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'
+                  }`}
+                >
+                  Appendix
+                </button>
+              </div>
+
+              {/* BOOK INTRODUCTION VIEW */}
+              {mode === 'intro' && (
+                <BookIntroView
+                  variant="intro"
+                  levelPartLabel={activeLevelPartMeta.label}
+                  bookTitle={
+                    booksData[activeLevelPartMeta.key]?.title?.trim() ||
+                    activeLevelPartMeta.subtitle
+                  }
+                  sections={booksData[activeLevelPartMeta.key]?.introSections || []}
+                  canEdit={isAuthor}
+                  isSaving={savingBookMeta}
+                  onSaveSections={handleSaveBookIntroSections}
+                  onStartChapterOne={
+                    chaptersInSelectedPart.length > 0
+                      ? () => {
+                          setSelectedChapterId(chaptersInSelectedPart[0].id);
+                          setMode('reader');
+                        }
+                      : undefined
+                  }
+                />
+              )}
+
+              {/* BOOK APPENDIX VIEW */}
+              {mode === 'appendix' && (
+                <BookIntroView
+                  variant="appendix"
+                  levelPartLabel={activeLevelPartMeta.label}
+                  bookTitle={
+                    booksData[activeLevelPartMeta.key]?.title?.trim() ||
+                    activeLevelPartMeta.subtitle
+                  }
+                  sections={booksData[activeLevelPartMeta.key]?.appendixSections || []}
+                  canEdit={isAuthor}
+                  isSaving={savingBookMeta}
+                  onSaveSections={handleSaveBookAppendixSections}
+                  onStartChapterOne={
+                    chaptersInSelectedPart.length > 0
+                      ? () => {
+                          setSelectedChapterId(chaptersInSelectedPart[0].id);
+                          setMode('reader');
+                        }
+                      : undefined
+                  }
+                />
+              )}
+
+              {/* LIBRARY VIEW */}
+              {mode === 'library' && (
+                <div className="bg-white border border-zinc-200 rounded-xl p-6 sm:p-8 space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-200">
+                    <div className="flex-1 min-w-60">
+                      <div className="text-xs font-mono text-blue-700">
+                        {activeLevelPartMeta.label}
+                      </div>
+
+                      {isAuthor && editingBookTitle ? (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={200}
+                            autoFocus
+                            value={bookTitleDraft}
+                            onChange={(e) => setBookTitleDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveBookTitle();
+                              } else if (e.key === 'Escape') {
+                                setEditingBookTitle(false);
+                              }
+                            }}
+                            placeholder="Enter book title (e.g. Premiers Pas en France)"
+                            className="flex-1 min-w-55 max-w-md px-3 py-1.5 font-serif text-lg border border-blue-400 rounded-lg focus:outline-none focus:border-blue-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingBookMeta}
+                            onClick={handleSaveBookTitle}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingBookTitle(false)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-zinc-900">
+                            {booksData[activeLevelPartMeta.key]?.title?.trim() ||
+                              activeLevelPartMeta.subtitle}
+                          </h1>
+                          {isAuthor && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBookTitleDraft(
+                                  booksData[activeLevelPartMeta.key]?.title ??
+                                    activeLevelPartMeta.subtitle,
+                                );
+                                setEditingBookTitle(true);
+                              }}
+                              title="Edit book title"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Rename Book
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <p className="text-sm text-zinc-500 mt-1">
+                        {chaptersInSelectedPart.length} chapter
+                        {chaptersInSelectedPart.length === 1 ? '' : 's'} in this book
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMode('intro')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-blue-700" />
+                        Book Introduction (
+                        {(booksData[activeLevelPartMeta.key]?.introSections || []).filter(
+                          (s) => s.enabled,
+                        ).length}
+                        )
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMode('appendix')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <BookMarked className="w-3.5 h-3.5 text-blue-700" />
+                        Book Appendix (
+                        {(booksData[activeLevelPartMeta.key]?.appendixSections || []).filter(
+                          (s) => s.enabled,
+                        ).length}
+                        )
+                      </button>
+                      {isAuthor && chapters.length === 0 && (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={handleLoadSampleChapter}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-blue-700" />
+                          Load Sample A1 Chapter
+                        </button>
+                      )}
+                      {isAuthor && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleStartNewChapter(
+                              activeLevelPartMeta.level,
+                              activeLevelPartMeta.part,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Chapter to {activeLevelPartMeta.label}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {chaptersInSelectedPart.length === 0 ? (
+                    <div className="py-12 text-center">
+                      <Layers className="w-8 h-8 text-zinc-300 mx-auto mb-3" />
+                      <p className="text-sm font-medium text-zinc-800">
+                        No chapters in {activeLevelPartMeta.label} yet.
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
+                        {isAuthor
+                          ? 'Create your first chapter with French text, align your English translation word-by-word or phrase-by-phrase, and enable any of the 13 exercise sections.'
+                          : 'Chapters for this book part will appear here once published.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-zinc-100">
+                      {chaptersInSelectedPart.map((ch) => {
+                        const enabledCount = EXERCISE_SECTIONS.filter(
+                          (s) => ch.enabledSections[s.key],
+                        ).length;
+                        const tokenCount = ch.paragraphs.reduce(
+                          (acc, p) => acc + p.tokens.length,
+                          0,
+                        );
+
+                        return (
+                          <div
+                            key={ch.id}
+                            className="py-4 flex flex-wrap items-center justify-between gap-4"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-mono text-zinc-500 tabular-nums">
+                                Chapter {ch.chapterNumber} · {tokenCount} segments · {enabledCount}{' '}
+                                quiz sections
+                              </div>
+                              <h3 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
+                                {ch.title}
+                              </h3>
+                              {ch.subtitle && (
+                                <p className="text-xs text-zinc-500 mt-0.5">{ch.subtitle}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedChapterId(ch.id);
+                                  setMode('reader');
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                              >
+                                <BookOpen className="w-3.5 h-3.5" />
+                                Read
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedChapterId(ch.id);
+                                  setMode('quiz');
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg"
+                              >
+                                <GraduationCap className="w-3.5 h-3.5" />
+                                Quiz
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* READER VIEW */}
+              {mode === 'reader' && (
+                <>
+                  {activeChapter ? (
+                    <ChapterReader
+                      chapter={activeChapter}
+                      bookTitle={
+                        booksData[`${activeChapter.level}-${activeChapter.part}`]?.title?.trim() ||
+                        LEVEL_PARTS.find(
+                          (lp) =>
+                            lp.level === activeChapter.level && lp.part === activeChapter.part,
+                        )?.subtitle
+                      }
+                      canEdit={isAuthor}
+                      showTranslation={showTranslation}
+                      onToggleTranslation={() => setShowTranslation((prev) => !prev)}
+                      onEditChapter={handleEditActiveChapter}
+                      onGoToQuiz={() => setMode('quiz')}
+                      enabledQuizCount={enabledQuizCount}
+                    />
+                  ) : (
+                    <div className="bg-white border border-zinc-200 rounded-xl p-10 text-center">
+                      <p className="text-sm font-medium text-zinc-700">
+                        {isAuthor
+                          ? 'Select a chapter from the curriculum or create a new one.'
+                          : 'Select a book introduction or published chapter from the curriculum.'}
+                      </p>
+                      {isAuthor && (
+                        <div className="mt-4 flex justify-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleLoadSampleChapter}
+                            className="px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                          >
+                            Load Sample A1 Chapter
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartNewChapter('A1', 1)}
+                            className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                          >
+                            Create Chapter
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* QUIZ VIEW */}
+              {mode === 'quiz' && activeChapter && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setMode('reader')}
+                      className="text-xs font-medium text-blue-700 hover:underline"
+                    >
+                      ← Back to Chapter Reading
+                    </button>
+                    {isAuthor && (
+                      <button
+                        type="button"
+                        onClick={handleEditActiveChapter}
+                        className="text-xs font-medium text-zinc-600 hover:text-zinc-900"
+                      >
+                        Configure Sections &amp; Questions
+                      </button>
+                    )}
+                  </div>
+                  <ChapterQuiz
+                    chapter={activeChapter}
+                    initialResponses={chapterResponses}
+                    initialCompleted={completedSections}
+                    onSaveProgress={handleSaveProgress}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      <FrenchAccentBar />
+    </div>
+  );
+}
+
+export default function FrenchPage() {
+  return (
+    <ErrorBoundary>
+      <WorkbookShell />
+    </ErrorBoundary>
+  );
+}

@@ -9,6 +9,7 @@ import BlogPage from './pages/Blog';
 import ContactPage from './pages/Contact';
 import BlogPostDetail from './pages/BlogPostDetail';
 import CookiePolicyPage from './pages/CookiePolicy';
+import FrenchPage from './pages/French';
 import { Linkedin, Mail } from 'lucide-react';
 
 function ScrollToTop() {
@@ -64,28 +65,38 @@ function Footer() {
   );
 }
 
+function AppContent() {
+  const location = useLocation();
+  const hideAssistant = location.pathname.toLowerCase().startsWith('/french');
+
+  return (
+    <div className="min-h-screen bg-slate-950 selection:bg-cyan-500/30 font-sans flex flex-col">
+      <Navbar />
+
+      <main className="flex-1">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/experience" element={<ExperiencePage />} />
+          <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/blog" element={<BlogPage />} />
+          <Route path="/blog/:slug" element={<BlogPostDetail />} />
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/CookiePolicy" element={<CookiePolicyPage />} />
+          <Route path="/French" element={<FrenchPage />} />
+        </Routes>
+      </main>
+
+      <Footer />
+      {!hideAssistant && <IAMAssistant />}
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
-      <div className="min-h-screen bg-slate-950 selection:bg-cyan-500/30 font-sans flex flex-col">
-        <Navbar />
-        
-        <main className="flex-1">
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/experience" element={<ExperiencePage />} />
-            <Route path="/skills" element={<SkillsPage />} />
-            <Route path="/blog" element={<BlogPage />} />
-            <Route path="/blog/:slug" element={<BlogPostDetail />} />
-            <Route path="/contact" element={<ContactPage />} />
-            <Route path="/CookiePolicy" element={<CookiePolicyPage />} />
-          </Routes>
-        </main>
-
-        <Footer />
-        <IAMAssistant />
-      </div>
+      <AppContent />
     </BrowserRouter>
   );
 }

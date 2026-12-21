@@ -1,0 +1,210 @@
+import React from 'react';
+import { BookMarked, BookOpen, ChevronRight, FileText, LogIn, LogOut, Plus } from 'lucide-react';
+import {
+  CEFR_LEVELS,
+  LEVEL_PARTS,
+  type BookIntroSection,
+  type CefrLevel,
+  type Chapter,
+  type PartNumber,
+} from '../types';
+
+interface CurriculumSidebarProps {
+  chapters: Chapter[];
+  booksData: Record<
+    string,
+    {
+      title: string;
+      introSections: BookIntroSection[];
+      appendixSections?: BookIntroSection[];
+    }
+  >;
+  selectedLevelPartKey: string;
+  selectedChapterId: string | null;
+  isIntroActive: boolean;
+  isAppendixActive?: boolean;
+  canEdit?: boolean;
+  isSignedIn?: boolean;
+  userName: string;
+  onSelectLevelPart: (key: string) => void;
+  onSelectIntro: (key: string) => void;
+  onSelectAppendix: (key: string) => void;
+  onSelectChapter: (chapter: Chapter) => void;
+  onCreateChapterInPart: (level: CefrLevel, part: PartNumber) => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+}
+
+export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
+  chapters,
+  booksData,
+  selectedLevelPartKey,
+  selectedChapterId,
+  isIntroActive,
+  isAppendixActive = false,
+  canEdit = false,
+  isSignedIn = false,
+  userName,
+  onSelectLevelPart,
+  onSelectIntro,
+  onSelectAppendix,
+  onSelectChapter,
+  onCreateChapterInPart,
+  onSignIn,
+  onSignOut,
+}) => {
+  return (
+    <aside className="w-full lg:w-72 shrink-0 bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col">
+      <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50/70">
+        <div className="text-xs font-medium text-zinc-500">Curriculum</div>
+        <h2 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
+          A1 – C2 Book Parts
+        </h2>
+      </div>
+
+      <div className="divide-y divide-zinc-100 max-h-[68vh] overflow-y-auto">
+        {CEFR_LEVELS.map((level) => {
+          const partsForLevel = LEVEL_PARTS.filter((lp) => lp.level === level);
+          return (
+            <div key={level} className="py-2">
+              <div className="px-5 py-1.5 text-[11px] font-mono font-medium text-zinc-400">
+                Level {level}
+              </div>
+              {partsForLevel.map((lp) => {
+                const partChapters = chapters
+                  .filter((c) => c.level === lp.level && c.part === lp.part)
+                  .sort((a, b) => a.chapterNumber - b.chapterNumber);
+                const isActivePart = selectedLevelPartKey === lp.key;
+                const displayBookTitle = booksData[lp.key]?.title?.trim() || lp.subtitle;
+
+                return (
+                  <div key={lp.key} className="px-2">
+                    <div
+                      className={`flex items-center justify-between gap-1 rounded-lg px-3 py-2 transition-colors ${
+                        isActivePart ? 'bg-blue-50/80 text-blue-900' : 'hover:bg-zinc-50 text-zinc-500'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectLevelPart(lp.key)}
+                        className="flex-1 min-w-0 flex items-center justify-between text-left"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{lp.label}</div>
+                          <div className="text-[11px] text-zinc-500 truncate">
+                            {displayBookTitle}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-400 ml-2 shrink-0">
+                          {partChapters.length}
+                        </span>
+                      </button>
+
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => onCreateChapterInPart(lp.level, lp.part)}
+                          title={`Add chapter to ${lp.label}`}
+                          aria-label={`Add chapter to ${lp.label}`}
+                          className="p-1 text-zinc-400 hover:text-blue-700 hover:bg-white rounded transition-colors shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {isActivePart && (
+                      <div className="mt-1 mb-2 pl-3 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onSelectIntro(lp.key)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
+                            isIntroActive
+                              ? 'bg-zinc-900 text-white font-medium'
+                              : 'text-blue-800 hover:bg-blue-50/70'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <FileText className="w-3 h-3 shrink-0 opacity-80" />
+                            <span className="truncate">Book Introduction</span>
+                          </span>
+                          <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                        </button>
+
+                        {partChapters.map((ch) => {
+                          const isSelected =
+                            !isIntroActive && !isAppendixActive && selectedChapterId === ch.id;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => onSelectChapter(ch)}
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
+                                isSelected
+                                  ? 'bg-zinc-900 text-white font-medium'
+                                  : 'text-zinc-700 hover:bg-zinc-100'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <BookOpen className="w-3 h-3 shrink-0 opacity-70" />
+                                <span className="truncate">
+                                  {ch.chapterNumber}. {ch.title || 'Untitled'}
+                                </span>
+                              </span>
+                              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          onClick={() => onSelectAppendix(lp.key)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
+                            isAppendixActive
+                              ? 'bg-zinc-900 text-white font-medium'
+                              : 'text-blue-800 hover:bg-blue-50/70'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <BookMarked className="w-3 h-3 shrink-0 opacity-80" />
+                            <span className="truncate">Book Appendix</span>
+                          </span>
+                          <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-auto px-5 py-3.5 border-t border-zinc-200 bg-zinc-50/50 flex items-center justify-between gap-2">
+        <span className="text-xs text-zinc-600 truncate">
+          {isSignedIn ? userName : 'Reader mode'}
+        </span>
+        {isSignedIn ? (
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 transition-colors whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign out
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 transition-colors whitespace-nowrap shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            Sign in
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+};
