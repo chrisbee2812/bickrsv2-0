@@ -27,9 +27,13 @@ import {
 } from '../utils/textAlignment';
 import { ExerciseEditorPanel } from './ExerciseEditorPanel';
 import { InterlinearPair } from './InterlinearPair';
+import { AudioSyncEditor } from './AudioSyncEditor';
+import { getCourseById, type LanguageCourse } from '../config/languages';
+import { getAvailableAudioSpeeds } from '../utils/audioSync';
 
 interface ChapterEditorProps {
   initialChapter: Chapter;
+  course?: LanguageCourse;
   isNew: boolean;
   isSaving: boolean;
   onSave: (chapter: Chapter) => Promise<void>;
@@ -37,10 +41,11 @@ interface ChapterEditorProps {
   onDelete?: (chapterId: string) => Promise<void>;
 }
 
-type EditorTab = 'text' | 'align' | 'exercises';
+type EditorTab = 'text' | 'align' | 'audio' | 'exercises';
 
 export const ChapterEditor: React.FC<ChapterEditorProps> = ({
   initialChapter,
+  course,
   isNew,
   isSaving,
   onSave,
@@ -48,6 +53,10 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
   onDelete,
 }) => {
   const [draft, setDraft] = useState<Chapter>(initialChapter);
+  const activeCourse = course || getCourseById(draft.courseId);
+  const targetName = activeCourse.targetName;
+  const nativeName = activeCourse.nativeName;
+  const audioTrackCount = getAvailableAudioSpeeds(draft.audio).length;
   const [tab, setTab] = useState<EditorTab>('text');
   const [previewInterlinear, setPreviewInterlinear] = useState(false);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
@@ -209,7 +218,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
       )}
 
       {/* Segmented Editor Tabs */}
-      <div className="inline-flex p-1 bg-zinc-100 rounded-lg border border-zinc-200/70">
+      <div className="inline-flex flex-wrap p-1 bg-zinc-100 rounded-lg border border-zinc-200/70">
         <button
           type="button"
           onClick={() => setTab('text')}
@@ -234,6 +243,17 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setTab('audio')}
+          className={`px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            tab === 'audio'
+              ? 'bg-white text-zinc-900 shadow-sm'
+              : 'text-zinc-600 hover:text-zinc-900'
+          }`}
+        >
+          3. Audio &amp; Word Sync ({audioTrackCount}/2)
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('exercises')}
           className={`px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
             tab === 'exercises'
@@ -241,7 +261,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
-          3. End-of-Chapter Quiz &amp; Sections
+          4. End-of-Chapter Quiz &amp; Sections
         </button>
       </div>
 
@@ -332,26 +352,26 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div>
               <label className="block text-xs font-medium text-zinc-700 mb-1.5">
-                French Chapter Text
+                {targetName} Chapter Text
               </label>
               <textarea
                 rows={10}
                 value={draft.frenchRawText}
                 onChange={(e) => setDraft((prev) => ({ ...prev, frenchRawText: e.target.value }))}
-                placeholder="Enter or paste your French chapter paragraphs here. Separate paragraphs with a blank line."
+                placeholder={`Enter or paste your ${targetName} chapter paragraphs here. Separate paragraphs with a blank line.`}
                 className="w-full px-3.5 py-3 font-serif text-base leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-zinc-700 mb-1.5">
-                Manual English Translation (Full Reference)
+                Manual {nativeName} Translation (Full Reference)
               </label>
               <textarea
                 rows={10}
                 value={draft.englishRawText}
                 onChange={(e) => setDraft((prev) => ({ ...prev, englishRawText: e.target.value }))}
-                placeholder="Manually enter your English translation here for reference while aligning word-by-word and phrase-by-phrase."
+                placeholder={`Manually enter your ${nativeName} translation here for reference while aligning word-by-word and phrase-by-phrase.`}
                 className="w-full px-3.5 py-3 text-sm leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
               />
             </div>
@@ -359,7 +379,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
 
           <div className="pt-2 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-4">
             <p className="text-xs text-zinc-500">
-              Next step: tokenize your French text so you can merge idioms/phrases and enter exact English glosses above each segment.
+              Next step: tokenize your {targetName} text so you can merge idioms/phrases and enter exact {nativeName} glosses above each segment.
             </p>
             <button
               type="button"
@@ -367,7 +387,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Process French Text for Alignment
+              Process {targetName} Text for Alignment
             </button>
           </div>
         </div>
@@ -514,7 +534,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                       return (
                         <div
                           key={token.id}
-                          className="flex flex-col bg-zinc-50/70 border border-zinc-200 rounded-lg p-2 min-w-[132px] max-w-[260px] focus-within:border-blue-500 focus-within:bg-blue-50/20 transition-colors"
+                          className="flex flex-col bg-zinc-50/70 border border-zinc-200 rounded-lg p-2 min-w-33 max-w-65 focus-within:border-blue-500 focus-within:bg-blue-50/20 transition-colors"
                         >
                           {/* English Gloss Above French */}
                           <input
@@ -634,7 +654,21 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
         </div>
       )}
 
-      {/* TAB 3: END-OF-CHAPTER QUIZ & EXERCISES */}
+      {/* TAB 3: AUDIO & WORD SYNC */}
+      {tab === 'audio' && (
+        <AudioSyncEditor
+          chapterId={draft.id}
+          targetLangName={targetName}
+          audio={draft.audio}
+          paragraphs={draft.paragraphs}
+          onChangeAudio={(nextAudio) => setDraft((prev) => ({ ...prev, audio: nextAudio }))}
+          onChangeParagraphs={(nextParagraphs) =>
+            setDraft((prev) => ({ ...prev, paragraphs: nextParagraphs }))
+          }
+        />
+      )}
+
+      {/* TAB 4: END-OF-CHAPTER QUIZ & EXERCISES */}
       {tab === 'exercises' && (
         <ExerciseEditorPanel
           enabledSections={draft.enabledSections}

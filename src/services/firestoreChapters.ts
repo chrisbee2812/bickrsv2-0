@@ -14,14 +14,80 @@ import {
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AlignedParagraph,
   BookIntroSection,
   Chapter,
+  ChapterAudio,
+  ChapterAudioTrack,
   ChapterExercises,
   ChapterProgress,
   ContentBlock,
   ExerciseSectionKey,
   TableRow,
 } from '../types';
+import { DEFAULT_COURSE_ID } from '../config/languages';
+
+function sanitizeCourseId(courseId?: string): string {
+  if (typeof courseId === 'string' && /^[a-z]{2}-[a-z]{2}$/.test(courseId.trim())) {
+    return courseId.trim();
+  }
+  return DEFAULT_COURSE_ID;
+}
+
+function sanitizeAudioTrack(track?: ChapterAudioTrack): ChapterAudioTrack | undefined {
+  if (!track || typeof track.url !== 'string') return undefined;
+  const url = track.url.trim().slice(0, 2000);
+  if (!url) return undefined;
+  const cleaned: ChapterAudioTrack = { url };
+  if (typeof track.fileName === 'string' && track.fileName.trim()) {
+    cleaned.fileName = track.fileName.trim().slice(0, 160);
+  }
+  if (typeof track.label === 'string' && track.label.trim()) {
+    cleaned.label = track.label.trim().slice(0, 60);
+  }
+  if (typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration >= 0) {
+    cleaned.duration = Math.round(track.duration * 100) / 100;
+  }
+  return cleaned;
+}
+
+function sanitizeAudio(audio?: ChapterAudio): ChapterAudio | undefined {
+  if (!audio || typeof audio !== 'object') return undefined;
+  const slow = sanitizeAudioTrack(audio.slow);
+  const natural = sanitizeAudioTrack(audio.natural);
+  if (!slow && !natural) return undefined;
+  const result: ChapterAudio = {};
+  if (slow) result.slow = slow;
+  if (natural) result.natural = natural;
+  return result;
+}
+
+function sanitizeParagraphs(paragraphs: AlignedParagraph[] | undefined): AlignedParagraph[] {
+  if (!Array.isArray(paragraphs)) return [];
+  return paragraphs.slice(0, 200).map((para) => ({
+    id: String(para.id || ''),
+    tokens: Array.isArray(para.tokens)
+      ? para.tokens.map((t) => {
+          const cleanToken: AlignedParagraph['tokens'][number] = {
+            id: String(t.id || ''),
+            fr: String(t.fr ?? ''),
+            en: String(t.en ?? ''),
+          };
+          if (typeof t.audioSlow === 'number' && Number.isFinite(t.audioSlow) && t.audioSlow >= 0) {
+            cleanToken.audioSlow = Math.round(t.audioSlow * 100) / 100;
+          }
+          if (
+            typeof t.audioNatural === 'number' &&
+            Number.isFinite(t.audioNatural) &&
+            t.audioNatural >= 0
+          ) {
+            cleanToken.audioNatural = Math.round(t.audioNatural * 100) / 100;
+          }
+          return cleanToken;
+        })
+      : [],
+  }));
+}
 
 function normalizeTableRow(row: unknown): TableRow {
   if (Array.isArray(row)) {
@@ -224,6 +290,7 @@ export async function fetchPublishedBooksData(): Promise<
     string,
     {
       title: string;
+      courseId?: string;
       introSections: BookIntroSection[];
       appendixSections: BookIntroSection[];
     }
@@ -234,13 +301,14 @@ export async function fetchPublishedBooksData(): Promise<
     const q = query(
       collection(db, 'books'),
       where('isPublished', '==', true),
-      limit(24),
+      limit(60),
     );
     const snapshot = await getDocs(q);
     const result: Record<
       string,
       {
         title: string;
+        courseId?: string;
         introSections: BookIntroSection[];
         appendixSections: BookIntroSection[];
       }
@@ -248,6 +316,7 @@ export async function fetchPublishedBooksData(): Promise<
     snapshot.docs.forEach((d) => {
       const data = d.data() as {
         bookKey?: string;
+        courseId?: string;
         title?: string;
         introSections?: BookIntroSection[];
         appendixSections?: BookIntroSection[];
@@ -255,6 +324,7 @@ export async function fetchPublishedBooksData(): Promise<
       if (data.bookKey) {
         result[data.bookKey] = {
           title: typeof data.title === 'string' ? data.title : '',
+          ...(data.courseId ? { courseId: data.courseId } : {}),
           introSections: normalizeIntroSections(data.introSections),
           appendixSections: normalizeIntroSections(data.appendixSections),
         };
@@ -323,8 +393,10 @@ export async function syncLegacyAuthorContent(userId: string): Promise<void> {
 }
 
 function sanitizeChapterPayload(userId: string, chapter: Chapter) {
+  const cleanAudio = sanitizeAudio(chapter.audio);
   return {
     ownerId: userId,
+    courseId: sanitizeCourseId(chapter.courseId),
     title: chapter.title.trim().slice(0, 200),
     subtitle: (chapter.subtitle || '').trim().slice(0, 300),
     level: chapter.level,
@@ -332,9 +404,10 @@ function sanitizeChapterPayload(userId: string, chapter: Chapter) {
     chapterNumber: Math.max(1, Math.min(999, Math.floor(chapter.chapterNumber || 1))),
     frenchRawText: (chapter.frenchRawText || '').slice(0, 50000),
     englishRawText: (chapter.englishRawText || '').slice(0, 50000),
-    paragraphs: (chapter.paragraphs || []).slice(0, 200),
+    paragraphs: sanitizeParagraphs(chapter.paragraphs),
     enabledSections: chapter.enabledSections,
     exercises: normalizeExercises(chapter.exercises),
+    ...(cleanAudio ? { audio: cleanAudio } : {}),
     isPublished: true,
   };
 }
@@ -365,6 +438,7 @@ export async function saveUserChapter(
         });
       } else {
         await updateDoc(ref, {
+          courseId: payload.courseId,
           title: payload.title,
           subtitle: payload.subtitle,
           level: payload.level,
@@ -375,12 +449,17 @@ export async function saveUserChapter(
           paragraphs: payload.paragraphs,
           enabledSections: payload.enabledSections,
           exercises: payload.exercises,
+          audio: payload.audio || {},
           isPublished: true,
           updatedAt: serverTimestamp(),
         });
       }
     }
-    return { ...chapter, ...payload };
+    return {
+      ...chapter,
+      ...payload,
+      audio: payload.audio,
+    };
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
@@ -445,16 +524,19 @@ export async function saveBookTitle(
   userId: string,
   bookKey: string,
   title: string,
+  courseId: string = DEFAULT_COURSE_ID,
 ): Promise<string> {
   const path = `books/${bookKey}`;
   const ref = doc(db, 'books', bookKey);
   const clampedTitle = title.trim().slice(0, 200);
+  const cleanCourseId = sanitizeCourseId(courseId);
   try {
     const existing = await getDoc(ref);
     if (!existing.exists()) {
       await setDoc(ref, {
         ownerId: userId,
         bookKey,
+        courseId: cleanCourseId,
         title: clampedTitle,
         introSections: [],
         appendixSections: [],
@@ -464,6 +546,7 @@ export async function saveBookTitle(
       });
     } else {
       await updateDoc(ref, {
+        courseId: cleanCourseId,
         title: clampedTitle,
         isPublished: true,
         updatedAt: serverTimestamp(),
@@ -480,16 +563,19 @@ export async function saveBookIntroSections(
   bookKey: string,
   fallbackTitle: string,
   introSections: BookIntroSection[],
+  courseId: string = DEFAULT_COURSE_ID,
 ): Promise<BookIntroSection[]> {
   const path = `books/${bookKey}`;
   const ref = doc(db, 'books', bookKey);
   const normalizedSections = normalizeIntroSections(introSections);
+  const cleanCourseId = sanitizeCourseId(courseId);
   try {
     const existing = await getDoc(ref);
     if (!existing.exists()) {
       await setDoc(ref, {
         ownerId: userId,
         bookKey,
+        courseId: cleanCourseId,
         title: fallbackTitle.trim().slice(0, 200),
         introSections: normalizedSections,
         appendixSections: [],
@@ -499,6 +585,7 @@ export async function saveBookIntroSections(
       });
     } else {
       await updateDoc(ref, {
+        courseId: cleanCourseId,
         introSections: normalizedSections,
         isPublished: true,
         updatedAt: serverTimestamp(),
@@ -515,16 +602,19 @@ export async function saveBookAppendixSections(
   bookKey: string,
   fallbackTitle: string,
   appendixSections: BookIntroSection[],
+  courseId: string = DEFAULT_COURSE_ID,
 ): Promise<BookIntroSection[]> {
   const path = `books/${bookKey}`;
   const ref = doc(db, 'books', bookKey);
   const normalizedSections = normalizeIntroSections(appendixSections);
+  const cleanCourseId = sanitizeCourseId(courseId);
   try {
     const existing = await getDoc(ref);
     if (!existing.exists()) {
       await setDoc(ref, {
         ownerId: userId,
         bookKey,
+        courseId: cleanCourseId,
         title: fallbackTitle.trim().slice(0, 200),
         introSections: [],
         appendixSections: normalizedSections,
@@ -534,6 +624,7 @@ export async function saveBookAppendixSections(
       });
     } else {
       await updateDoc(ref, {
+        courseId: cleanCourseId,
         appendixSections: normalizedSections,
         isPublished: true,
         updatedAt: serverTimestamp(),

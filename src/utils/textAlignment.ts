@@ -1,3 +1,4 @@
+import { DEFAULT_COURSE_ID } from '../config/languages';
 import type {
   AlignedParagraph,
   AlignedToken,
@@ -71,10 +72,12 @@ export function createEmptyChapter(
   level: CefrLevel = 'A1',
   part: PartNumber = 1,
   chapterNumber = 1,
+  courseId: string = DEFAULT_COURSE_ID,
 ): Chapter {
   return {
     id: uid('ch'),
     ownerId,
+    courseId,
     title: '',
     subtitle: '',
     level,
@@ -106,10 +109,17 @@ export function tokenizeFrenchText(
     const prevTokens = existingParagraphs[pIdx]?.tokens ?? [];
     const tokens: AlignedToken[] = words.map((word, wIdx) => {
       const prevMatch = prevTokens[wIdx];
+      const keepPrev = prevMatch && prevMatch.fr === word;
       return {
         id: uid('tok'),
         fr: word,
-        en: prevMatch && prevMatch.fr === word ? prevMatch.en : '',
+        en: keepPrev ? prevMatch.en : '',
+        ...(keepPrev && typeof prevMatch.audioSlow === 'number'
+          ? { audioSlow: prevMatch.audioSlow }
+          : {}),
+        ...(keepPrev && typeof prevMatch.audioNatural === 'number'
+          ? { audioNatural: prevMatch.audioNatural }
+          : {}),
       };
     });
     return {
@@ -138,6 +148,16 @@ export function mergeTokensAt(
       id: current.id,
       fr: `${current.fr} ${next.fr}`.trim(),
       en: combinedEn,
+      ...(typeof current.audioSlow === 'number'
+        ? { audioSlow: current.audioSlow }
+        : typeof next.audioSlow === 'number'
+          ? { audioSlow: next.audioSlow }
+          : {}),
+      ...(typeof current.audioNatural === 'number'
+        ? { audioNatural: current.audioNatural }
+        : typeof next.audioNatural === 'number'
+          ? { audioNatural: next.audioNatural }
+          : {}),
     };
 
     const nextTokens = [
@@ -170,6 +190,12 @@ export function splitTokenAt(
       id: idx === 0 ? target.id : uid('tok'),
       fr: part,
       en: idx === 0 ? target.en : '',
+      ...(idx === 0 && typeof target.audioSlow === 'number'
+        ? { audioSlow: target.audioSlow }
+        : {}),
+      ...(idx === 0 && typeof target.audioNatural === 'number'
+        ? { audioNatural: target.audioNatural }
+        : {}),
     }));
 
     return {

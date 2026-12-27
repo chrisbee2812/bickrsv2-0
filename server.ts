@@ -11,6 +11,8 @@ const PORT = Number(process.env.PORT) || 3000;
 interface CheckFrenchRequestBody {
   mode?: 'reponds' | 'written';
   level?: string;
+  targetLanguage?: string;
+  nativeLanguage?: string;
   chapterTitle?: string;
   chapterFrenchText?: string;
   questionOrPrompt?: string;
@@ -106,7 +108,7 @@ async function createServer() {
   app.use(express.json({ limit: '256kb' }));
 
   // ---------------------------------------------------------------------------
-  // New app route: French tutor check
+  // French tutor route (from server_french.ts)
   // ---------------------------------------------------------------------------
   app.post('/api/ai/check-french', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -120,6 +122,14 @@ async function createServer() {
     const body = (req.body || {}) as CheckFrenchRequestBody;
     const mode = body.mode === 'reponds' ? 'reponds' : 'written';
     const level = typeof body.level === 'string' ? body.level.slice(0, 10) : 'A1';
+    const targetLanguage =
+      typeof body.targetLanguage === 'string' && body.targetLanguage.trim()
+        ? body.targetLanguage.trim().slice(0, 40)
+        : 'French';
+    const nativeLanguage =
+      typeof body.nativeLanguage === 'string' && body.nativeLanguage.trim()
+        ? body.nativeLanguage.trim().slice(0, 40)
+        : 'English';
     const chapterTitle = typeof body.chapterTitle === 'string' ? body.chapterTitle.slice(0, 200) : '';
     const chapterFrenchText =
       typeof body.chapterFrenchText === 'string' ? body.chapterFrenchText.slice(0, 10000) : '';
@@ -134,7 +144,7 @@ async function createServer() {
       typeof body.studentAnswer === 'string' ? body.studentAnswer.trim().slice(0, 6000) : '';
 
     if (!studentAnswer) {
-      res.status(400).json({ error: 'Please write an answer in French before checking with AI.' });
+      res.status(400).json({ error: `Please write an answer in ${targetLanguage} before checking with AI.` });
       return;
     }
     if (!questionOrPrompt) {
@@ -153,16 +163,16 @@ async function createServer() {
     const systemInstruction =
       mode === 'reponds'
         ? [
-            `You are a warm, encouraging French tutor evaluating a learner's short reading-comprehension answer at CEFR level ${level}.`,
-            'Check two things: (1) whether the student answered the French question accurately based on the chapter story, and (2) French grammar, spelling, accents, verb conjugation, and gender/number agreement.',
-            'Write explanations and tips in clear English while keeping quoted French phrases and the correctedVersion in natural French.',
+            `You are a warm, encouraging ${targetLanguage} tutor evaluating a learner's short reading-comprehension answer at CEFR level ${level}.`,
+            `Check two things: (1) whether the student answered the ${targetLanguage} question accurately based on the chapter story, and (2) ${targetLanguage} grammar, spelling, accents, verb conjugation, and agreement.`,
+            `Write explanations and tips in clear ${nativeLanguage} while keeping quoted ${targetLanguage} phrases and the correctedVersion in natural ${targetLanguage}.`,
             'Calibrate expectations to the student level (for A1/A2, keep feedback encouraging and focus on essential grammar; for B1–C2, comment on nuance and style as appropriate).',
-            'If the French answer is already completely natural and accurate, return an empty corrections array and praise their work.',
+            `If the ${targetLanguage} answer is already completely natural and accurate, return an empty corrections array and praise their work.`,
           ].join(' ')
         : [
-            `You are a warm, encouraging French writing tutor evaluating a learner's "Production écrite" exercise at CEFR level ${level}.`,
-            'Evaluate: (1) how well the student addressed the prompt and any guidance notes, (2) length/completeness relative to any target word range, and (3) French grammar, spelling, accents, verb tenses, and phrasing.',
-            'Write explanations and tips in clear English while keeping the correctedVersion in natural French close to the student’s own ideas and voice.',
+            `You are a warm, encouraging ${targetLanguage} writing tutor evaluating a learner's writing exercise at CEFR level ${level}.`,
+            `Evaluate: (1) how well the student addressed the prompt and any guidance notes, (2) length/completeness relative to any target word range, and (3) ${targetLanguage} grammar, spelling, accents, verb tenses, and phrasing.`,
+            `Write explanations and tips in clear ${nativeLanguage} while keeping the correctedVersion in natural ${targetLanguage} close to the student’s own ideas and voice.`,
             'Calibrate rigor to their CEFR level (concise and supportive at A1/A2, richer stylistic/connective guidance at B1–C2).',
             'If the writing is already accurate and natural, return an empty corrections array.',
           ].join(' ');
@@ -178,12 +188,12 @@ async function createServer() {
       `Exercise Type: ${mode === 'reponds' ? 'Réponds aux questions (Reading comprehension)' : 'Production écrite (Creative/guided writing)'}`,
       `CEFR Level: ${level}`,
       chapterTitle ? `Chapter Title: ${chapterTitle}` : '',
-      chapterFrenchText ? `Chapter French Text (reference):\n${chapterFrenchText}` : '',
+      chapterFrenchText ? `Chapter ${targetLanguage} Text (reference):\n${chapterFrenchText}` : '',
       `Question / Prompt:\n${questionOrPrompt}`,
       guidance ? `Teacher Guidance / Focus:\n${guidance}` : '',
       mode === 'written' ? `Target Length: ${wordTargetInfo}` : '',
       sampleOrModelAnswer ? `Author Reference / Model Answer:\n${sampleOrModelAnswer}` : '',
-      `Student Answer (French):\n${studentAnswer}`,
+      `Student Answer (${targetLanguage}):\n${studentAnswer}`,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -304,7 +314,7 @@ async function createServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // Old site route: AI Assistant for Chris Bicknell
+  // IAM Assistant route (from server_old.ts)
   // ---------------------------------------------------------------------------
   app.post('/api/assistant', async (req, res) => {
     try {

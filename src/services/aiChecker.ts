@@ -3,6 +3,8 @@ import type { AiFrenchFeedback, CefrLevel } from '../types';
 export interface CheckFrenchParams {
   mode: 'reponds' | 'written';
   level: CefrLevel;
+  targetLanguage?: string;
+  nativeLanguage?: string;
   chapterTitle: string;
   chapterFrenchText: string;
   questionOrPrompt: string;

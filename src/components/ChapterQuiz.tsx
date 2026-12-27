@@ -1265,7 +1265,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                                       );
                                                     }
                                                   }}
-                                                  className={`min-w-[82px] px-2.5 py-0.5 text-xs font-medium rounded-md border border-dashed transition-colors ${
+                                                  className={`min-w-20.5 px-2.5 py-0.5 text-xs font-medium rounded-md border border-dashed transition-colors ${
                                                     isOver ||
                                                     isActiveBlank ||
                                                     selectedCompletezWord
@@ -1461,7 +1461,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                               <div className="text-[11px] font-medium text-zinc-500 mb-2">
                                 Word Pool
                               </div>
-                              <div className="flex flex-wrap gap-2 min-h-[36px]">
+                              <div className="flex flex-wrap gap-2 min-h-9">
                                 {chapter.exercises.categories.items
                                   .filter((item) => !responses.categories?.[item.id])
                                   .map((item) => {
@@ -1545,7 +1545,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       }));
                                       setSelectedCategoryWordId(null);
                                     }}
-                                    className={`p-4 rounded-xl border min-h-[130px] transition-colors ${
+                                    className={`p-4 rounded-xl border min-h-32.5 transition-colors ${
                                       isOver || selectedCategoryWordId
                                         ? 'border-blue-400 bg-blue-50/40'
                                         : 'border-zinc-200 bg-white'

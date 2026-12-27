@@ -15,6 +15,12 @@ import {
 import { createEmptyChapter } from '../utils/textAlignment';
 import { buildSampleA1Chapter } from '../data/sampleChapters';
 import {
+  DEFAULT_COURSE_ID,
+  getActiveCourses,
+  getCourseById,
+  getScopedBookKey,
+} from '../config/languages';
+import {
   deleteUserChapter,
   ensureUserProfile,
   fetchChapterProgress,
@@ -35,7 +41,7 @@ import { ChapterQuiz } from '../components/ChapterQuiz';
 import { ChapterEditor } from '../components/ChapterEditor';
 import { FrenchAccentBar } from '../components/FrenchAccentBar';
 import { BookIntroView } from '../components/BookIntroView';
-import './french.css';
+import 'french.css';
 
 type WorkspaceMode = 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
 
@@ -61,10 +67,17 @@ function WorkbookShell() {
 
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(DEFAULT_COURSE_ID);
   const [selectedLevelPartKey, setSelectedLevelPartKey] = useState<string>('A1-1');
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
   const [mode, setMode] = useState<WorkspaceMode>('reader');
   const [showTranslation, setShowTranslation] = useState(true);
+
+  const activeCourses = useMemo(() => getActiveCourses(), []);
+  const activeCourse = useMemo(
+    () => getCourseById(selectedCourseId),
+    [selectedCourseId],
+  );
 
   // Editor state
   const [editingChapter, setEditingChapter] = useState<Chapter | null>(null);
@@ -154,9 +167,17 @@ function WorkbookShell() {
     return unsubscribe;
   }, [loadWorkbook]);
 
+  const courseChapters = useMemo(
+    () =>
+      chapters.filter(
+        (c) => (c.courseId || DEFAULT_COURSE_ID) === selectedCourseId,
+      ),
+    [chapters, selectedCourseId],
+  );
+
   const activeChapter = useMemo(
-    () => chapters.find((c) => c.id === selectedChapterId) || null,
-    [chapters, selectedChapterId],
+    () => courseChapters.find((c) => c.id === selectedChapterId) || null,
+    [courseChapters, selectedChapterId],
   );
 
   // Load progress when switching chapters
@@ -187,15 +208,25 @@ function WorkbookShell() {
     [selectedLevelPartKey],
   );
 
+  const scopedBookKey = useMemo(
+    () => getScopedBookKey(activeLevelPartMeta.key, selectedCourseId),
+    [activeLevelPartMeta.key, selectedCourseId],
+  );
+
+  const activeBookData = useMemo(
+    () => booksData[scopedBookKey] || booksData[activeLevelPartMeta.key],
+    [booksData, scopedBookKey, activeLevelPartMeta.key],
+  );
+
   const chaptersInSelectedPart = useMemo(
     () =>
-      chapters
+      courseChapters
         .filter(
           (c) =>
             c.level === activeLevelPartMeta.level && c.part === activeLevelPartMeta.part,
         )
         .sort((a, b) => a.chapterNumber - b.chapterNumber),
-    [chapters, activeLevelPartMeta],
+    [courseChapters, activeLevelPartMeta],
   );
 
   const enabledQuizCount = useMemo(() => {
@@ -215,18 +246,18 @@ function WorkbookShell() {
   const handleStartNewChapter = useCallback(
     (level: CefrLevel = activeLevelPartMeta.level, part: PartNumber = activeLevelPartMeta.part) => {
       if (!user || !isAuthor) return;
-      const existingInPart = chapters.filter((c) => c.level === level && c.part === part);
+      const existingInPart = courseChapters.filter((c) => c.level === level && c.part === part);
       const nextNum =
         existingInPart.length > 0
           ? Math.max(...existingInPart.map((c) => c.chapterNumber)) + 1
           : 1;
-      const draft = createEmptyChapter(user.uid, level, part, nextNum);
+      const draft = createEmptyChapter(user.uid, level, part, nextNum, selectedCourseId);
       setSelectedLevelPartKey(`${level}-${part}`);
       setEditingChapter(draft);
       setIsNewChapter(true);
       setMode('editor');
     },
-    [user, isAuthor, chapters, activeLevelPartMeta],
+    [user, isAuthor, courseChapters, activeLevelPartMeta, selectedCourseId],
   );
 
   const handleEditActiveChapter = () => {
@@ -303,15 +334,16 @@ function WorkbookShell() {
     try {
       const savedTitle = await saveBookTitle(
         user.uid,
-        activeLevelPartMeta.key,
+        scopedBookKey,
         bookTitleDraft,
+        selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [activeLevelPartMeta.key]: {
+        [scopedBookKey]: {
           title: savedTitle,
-          introSections: prev[activeLevelPartMeta.key]?.introSections || [],
-          appendixSections: prev[activeLevelPartMeta.key]?.appendixSections || [],
+          introSections: prev[scopedBookKey]?.introSections || [],
+          appendixSections: prev[scopedBookKey]?.appendixSections || [],
         },
       }));
       setEditingBookTitle(false);
@@ -325,19 +357,20 @@ function WorkbookShell() {
     setSavingBookMeta(true);
     try {
       const currentTitle =
-        booksData[activeLevelPartMeta.key]?.title?.trim() || activeLevelPartMeta.subtitle;
+        activeBookData?.title?.trim() || activeLevelPartMeta.subtitle;
       const savedSections = await saveBookIntroSections(
         user.uid,
-        activeLevelPartMeta.key,
+        scopedBookKey,
         currentTitle,
         sections,
+        selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [activeLevelPartMeta.key]: {
-          title: prev[activeLevelPartMeta.key]?.title || currentTitle,
+        [scopedBookKey]: {
+          title: prev[scopedBookKey]?.title || currentTitle,
           introSections: savedSections,
-          appendixSections: prev[activeLevelPartMeta.key]?.appendixSections || [],
+          appendixSections: prev[scopedBookKey]?.appendixSections || [],
         },
       }));
     } finally {
@@ -350,18 +383,19 @@ function WorkbookShell() {
     setSavingBookMeta(true);
     try {
       const currentTitle =
-        booksData[activeLevelPartMeta.key]?.title?.trim() || activeLevelPartMeta.subtitle;
+        activeBookData?.title?.trim() || activeLevelPartMeta.subtitle;
       const savedSections = await saveBookAppendixSections(
         user.uid,
-        activeLevelPartMeta.key,
+        scopedBookKey,
         currentTitle,
         sections,
+        selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [activeLevelPartMeta.key]: {
-          title: prev[activeLevelPartMeta.key]?.title || currentTitle,
-          introSections: prev[activeLevelPartMeta.key]?.introSections || [],
+        [scopedBookKey]: {
+          title: prev[scopedBookKey]?.title || currentTitle,
+          introSections: prev[scopedBookKey]?.introSections || [],
           appendixSections: savedSections,
         },
       }));
@@ -373,13 +407,13 @@ function WorkbookShell() {
   return (
     <div className="min-h-screen bg-[#FAF9F6] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-20 z-30 flex items-center justify-between gap-8 px-6 sm:px-8 py-3.5 bg-white/95 backdrop-blur border-b border-zinc-200">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-8 px-6 sm:px-8 py-3.5 bg-white/95 backdrop-blur border-b border-zinc-200">
         <button
           type="button"
           onClick={() => setMode('library')}
           className="font-serif text-lg font-semibold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 text-left"
         >
-          Atelier Français
+          {activeCourse.brandTitle}
         </button>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600">
@@ -473,7 +507,7 @@ function WorkbookShell() {
       )}
 
       {/* Main Content Workspace */}
-      <main className="flex-1 max-w-350 w-full mx-auto px-4 sm:px-8 pt-6 mt-20 sm:pt-8 pb-24">
+      <main className="flex-1 max-w-350 w-full mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24">
         {!authReady || loadingChapters ? (
           <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-sm text-zinc-500">
             Loading French workbook...
@@ -497,6 +531,7 @@ function WorkbookShell() {
         ) : isAuthor && mode === 'editor' && editingChapter ? (
           <ChapterEditor
             initialChapter={editingChapter}
+            course={activeCourse}
             isNew={isNewChapter}
             isSaving={isSaving}
             onSave={handleSaveChapter}
@@ -509,8 +544,17 @@ function WorkbookShell() {
         ) : (
           <div className="flex flex-col lg:flex-row gap-6 items-start">
             <CurriculumSidebar
-              chapters={chapters}
+              chapters={courseChapters}
               booksData={booksData}
+              courses={activeCourses}
+              selectedCourseId={selectedCourseId}
+              onSelectCourse={(courseId) => {
+                setSelectedCourseId(courseId);
+                setSelectedLevelPartKey('A1-1');
+                setSelectedChapterId(null);
+                setEditingBookTitle(false);
+                setMode('library');
+              }}
               selectedLevelPartKey={selectedLevelPartKey}
               selectedChapterId={selectedChapterId}
               isIntroActive={mode === 'intro'}
@@ -604,10 +648,9 @@ function WorkbookShell() {
                   variant="intro"
                   levelPartLabel={activeLevelPartMeta.label}
                   bookTitle={
-                    booksData[activeLevelPartMeta.key]?.title?.trim() ||
-                    activeLevelPartMeta.subtitle
+                    activeBookData?.title?.trim() || activeLevelPartMeta.subtitle
                   }
-                  sections={booksData[activeLevelPartMeta.key]?.introSections || []}
+                  sections={activeBookData?.introSections || []}
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookIntroSections}
@@ -628,10 +671,9 @@ function WorkbookShell() {
                   variant="appendix"
                   levelPartLabel={activeLevelPartMeta.label}
                   bookTitle={
-                    booksData[activeLevelPartMeta.key]?.title?.trim() ||
-                    activeLevelPartMeta.subtitle
+                    activeBookData?.title?.trim() || activeLevelPartMeta.subtitle
                   }
-                  sections={booksData[activeLevelPartMeta.key]?.appendixSections || []}
+                  sections={activeBookData?.appendixSections || []}
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookAppendixSections}
@@ -695,7 +737,7 @@ function WorkbookShell() {
                       ) : (
                         <div className="mt-1 flex flex-wrap items-center gap-2.5">
                           <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-zinc-900">
-                            {booksData[activeLevelPartMeta.key]?.title?.trim() ||
+                            {activeBookData?.title?.trim() ||
                               activeLevelPartMeta.subtitle}
                           </h1>
                           {isAuthor && (
@@ -703,7 +745,7 @@ function WorkbookShell() {
                               type="button"
                               onClick={() => {
                                 setBookTitleDraft(
-                                  booksData[activeLevelPartMeta.key]?.title ??
+                                  activeBookData?.title ??
                                     activeLevelPartMeta.subtitle,
                                 );
                                 setEditingBookTitle(true);
@@ -732,7 +774,7 @@ function WorkbookShell() {
                       >
                         <FileText className="w-3.5 h-3.5 text-blue-700" />
                         Book Introduction (
-                        {(booksData[activeLevelPartMeta.key]?.introSections || []).filter(
+                        {(activeBookData?.introSections || []).filter(
                           (s) => s.enabled,
                         ).length}
                         )
@@ -744,12 +786,12 @@ function WorkbookShell() {
                       >
                         <BookMarked className="w-3.5 h-3.5 text-blue-700" />
                         Book Appendix (
-                        {(booksData[activeLevelPartMeta.key]?.appendixSections || []).filter(
+                        {(activeBookData?.appendixSections || []).filter(
                           (s) => s.enabled,
                         ).length}
                         )
                       </button>
-                      {isAuthor && chapters.length === 0 && (
+                      {isAuthor && courseChapters.length === 0 && selectedCourseId === DEFAULT_COURSE_ID && (
                         <button
                           type="button"
                           disabled={isSaving}
@@ -857,7 +899,14 @@ function WorkbookShell() {
                   {activeChapter ? (
                     <ChapterReader
                       chapter={activeChapter}
+                      course={activeCourse}
                       bookTitle={
+                        booksData[
+                          getScopedBookKey(
+                            `${activeChapter.level}-${activeChapter.part}`,
+                            activeChapter.courseId || selectedCourseId,
+                          )
+                        ]?.title?.trim() ||
                         booksData[`${activeChapter.level}-${activeChapter.part}`]?.title?.trim() ||
                         LEVEL_PARTS.find(
                           (lp) =>
@@ -940,7 +989,7 @@ function WorkbookShell() {
   );
 }
 
-export default function FrenchPage() {
+export default function App() {
   return (
     <ErrorBoundary>
       <WorkbookShell />

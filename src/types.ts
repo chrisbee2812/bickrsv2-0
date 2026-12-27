@@ -1,30 +1,3 @@
-export interface Experience {
-  id: string;
-  title: string;
-  company: string;
-  period: string;
-  description: string;
-  technologies: string[];
-  type: 'IAM' | 'Microsoft Legacy' | 'Hybrid' | 'Microsoft Legacy & Hybrid';
-}
-
-export interface BlogPost {
-  id: string;
-  title: string;
-  excerpt: string;
-  date: string;
-  category: string;
-  content: string;
-  slug: string;
-}
-
-export interface Skill {
-  name: string;
-  level: number; // 0-100
-  category: 'IAM' | 'Migration' | 'Cloud' | 'Security' | 'Automation';
-  subcategories: string[];
-}
-
 export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 export type PartNumber = 1 | 2;
 
@@ -45,10 +18,26 @@ export const LEVEL_PARTS: { level: CefrLevel; part: PartNumber; key: string; lab
   { level: 'C2', part: 2, key: 'C2-2', label: 'C2 · Part 2', subtitle: 'Precision & Rhetoric' },
 ];
 
+export type AudioTrackSpeed = 'slow' | 'natural';
+
+export interface ChapterAudioTrack {
+  url: string;
+  fileName?: string;
+  label?: string;
+  duration?: number;
+}
+
+export interface ChapterAudio {
+  slow?: ChapterAudioTrack;
+  natural?: ChapterAudioTrack;
+}
+
 export interface AlignedToken {
   id: string;
   fr: string;
   en: string;
+  audioSlow?: number;
+  audioNatural?: number;
 }
 
 export interface AlignedParagraph {
@@ -231,6 +220,7 @@ export interface BookIntroSection {
 
 export interface BookData {
   bookKey: string;
+  courseId?: string;
   title: string;
   introSections: BookIntroSection[];
   appendixSections?: BookIntroSection[];
@@ -372,6 +362,7 @@ export interface ChapterExercises {
 export interface Chapter {
   id: string;
   ownerId: string;
+  courseId?: string;
   title: string;
   subtitle: string;
   level: CefrLevel;
@@ -380,6 +371,7 @@ export interface Chapter {
   frenchRawText: string;
   englishRawText: string;
   paragraphs: AlignedParagraph[];
+  audio?: ChapterAudio;
   enabledSections: EnabledSectionsMap;
   exercises: ChapterExercises;
   createdAt?: unknown;
@@ -427,4 +419,3 @@ export interface ChapterProgress {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
-

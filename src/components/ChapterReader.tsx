@@ -1,11 +1,20 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Eye, EyeOff, Pencil, GraduationCap } from 'lucide-react';
-import type { Chapter } from '../types';
+import type { AudioTrackSpeed, Chapter } from '../types';
+import { getCourseById, type LanguageCourse } from '../config/languages';
+import {
+  countSyncedTokens,
+  findActiveTokenId,
+  getAvailableAudioSpeeds,
+  getTokenTimestamp,
+} from '../utils/audioSync';
 import { RichInlineText } from './RichInlineText';
 import { InterlinearPair } from './InterlinearPair';
+import { ChapterAudioPlayer } from './ChapterAudioPlayer';
 
 interface ChapterReaderProps {
   chapter: Chapter;
+  course?: LanguageCourse;
   bookTitle?: string;
   canEdit?: boolean;
   showTranslation: boolean;
@@ -17,6 +26,7 @@ interface ChapterReaderProps {
 
 export const ChapterReader: React.FC<ChapterReaderProps> = ({
   chapter,
+  course,
   bookTitle,
   canEdit = false,
   showTranslation,
@@ -25,13 +35,88 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   onGoToQuiz,
   enabledQuizCount,
 }) => {
+  const activeCourse = course || getCourseById(chapter.courseId);
+  const availableSpeeds = useMemo(
+    () => getAvailableAudioSpeeds(chapter.audio),
+    [chapter.audio],
+  );
+
   const [peekTokenId, setPeekTokenId] = useState<string | null>(null);
+  const [activeSpeed, setActiveSpeed] = useState<AudioTrackSpeed>(
+    availableSpeeds[0] || 'slow',
+  );
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [seekRequest, setSeekRequest] = useState<{ time: number; seq: number } | null>(null);
+  const lastScrolledTokenRef = useRef<string | null>(null);
+
+  // Reset audio state cleanly when switching chapters or when available tracks change
+  useEffect(() => {
+    setPeekTokenId(null);
+    setActiveSpeed(availableSpeeds[0] || 'slow');
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    setSeekRequest(null);
+    lastScrolledTokenRef.current = null;
+  }, [chapter.id, availableSpeeds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleTimeChange = useCallback((t: number) => {
+    setCurrentTime(t);
+  }, []);
+
+  const handleDurationChange = useCallback((d: number) => {
+    setDuration(d);
+  }, []);
+
+  const handlePlayingChange = useCallback((playing: boolean) => {
+    setIsPlaying(playing);
+  }, []);
 
   const totalTokens = chapter.paragraphs.reduce((acc, p) => acc + p.tokens.length, 0);
   const alignedTokens = chapter.paragraphs.reduce(
     (acc, p) => acc + p.tokens.filter((t) => t.en.trim().length > 0).length,
     0,
   );
+  const hasAudio = availableSpeeds.length > 0;
+  const syncedCount = useMemo(
+    () => (hasAudio ? countSyncedTokens(chapter.paragraphs, activeSpeed) : 0),
+    [chapter.paragraphs, activeSpeed, hasAudio],
+  );
+
+  const activeTokenId = useMemo(() => {
+    if (!hasAudio || syncedCount === 0) return null;
+    if (!isPlaying && currentTime <= 0.01) return null;
+    return findActiveTokenId(chapter.paragraphs, currentTime, activeSpeed);
+  }, [hasAudio, syncedCount, isPlaying, currentTime, chapter.paragraphs, activeSpeed]);
+
+  // Smooth auto-scroll to keep the currently spoken word comfortably visible
+  useEffect(() => {
+    if (!autoScroll || !isPlaying || !activeTokenId) return;
+    if (lastScrolledTokenRef.current === activeTokenId) return;
+    lastScrolledTokenRef.current = activeTokenId;
+
+    const el = document.querySelector<HTMLElement>(
+      `[data-token-id="${CSS.escape(activeTokenId)}"]`,
+    );
+    if (!el) return;
+
+    const rect = el.getBoundingClientRect();
+    const viewH = window.innerHeight || document.documentElement.clientHeight;
+    const safeTop = 180;
+    const safeBottom = viewH - 130;
+
+    if (rect.top < safeTop || rect.bottom > safeBottom) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeTokenId, autoScroll, isPlaying]);
+
+  const handleSeekToToken = (time: number) => {
+    setSeekRequest((prev) => ({ time, seq: (prev?.seq || 0) + 1 }));
+  };
 
   return (
     <article className="bg-white border border-zinc-200/90 rounded-xl shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
@@ -86,7 +171,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           </div>
         </div>
 
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-zinc-900 tracking-tight [text-wrap:balance]">
+        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-zinc-900 tracking-tight text-balance">
           {chapter.title || 'Untitled Chapter'}
         </h1>
         {chapter.subtitle && (
@@ -111,13 +196,45 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             </button>
           </div>
 
-          {!showTranslation && totalTokens > 0 && (
+          {!showTranslation && totalTokens > 0 ? (
             <span className="text-xs text-zinc-500">
-              Tip: Click any French word or phrase to peek at its English gloss.
+              Tip: Click any {activeCourse.targetName} word or phrase to peek at its {activeCourse.nativeName} gloss.
             </span>
+          ) : (
+            hasAudio &&
+            syncedCount > 0 && (
+              <span className="text-xs text-zinc-500">
+                Tip: Click any synced word to jump the audio to that spot.
+              </span>
+            )
           )}
         </div>
       </div>
+
+      {/* Sticky Audio Bar (renders only when at least one track is linked) */}
+      {hasAudio && (
+        <ChapterAudioPlayer
+          audio={chapter.audio}
+          activeSpeed={activeSpeed}
+          onChangeSpeed={(speed) => {
+            setActiveSpeed(speed);
+            lastScrolledTokenRef.current = null;
+          }}
+          currentTime={currentTime}
+          duration={duration}
+          isPlaying={isPlaying}
+          playbackRate={playbackRate}
+          autoScroll={autoScroll}
+          seekRequest={seekRequest}
+          syncedCount={syncedCount}
+          totalTokens={totalTokens}
+          onTimeChange={handleTimeChange}
+          onDurationChange={handleDurationChange}
+          onPlayingChange={handlePlayingChange}
+          onPlaybackRateChange={setPlaybackRate}
+          onToggleAutoScroll={() => setAutoScroll((prev) => !prev)}
+        />
+      )}
 
       {/* Book Prose Area */}
       <div className="px-6 sm:px-10 py-8 sm:py-10">
@@ -125,12 +242,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           <div className="py-12 text-center">
             <BookOpen className="w-8 h-8 text-zinc-300 mx-auto mb-3" />
             <p className="text-sm font-medium text-zinc-700">
-              No aligned French text has been added to this chapter yet.
+              No aligned {activeCourse.targetName} text has been added to this chapter yet.
             </p>
             {canEdit && (
               <>
                 <p className="text-xs text-zinc-500 mt-1 mb-5">
-                  Open the Alignment Studio to paste your French text and align English words or phrases above each segment.
+                  Open the Alignment Studio to paste your {activeCourse.targetName} text and align {activeCourse.nativeName} words or phrases above each segment.
                 </p>
                 <button
                   type="button"
@@ -157,14 +274,34 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 {paragraph.tokens.map((token, idx) => {
                   const hasGloss = token.en.trim().length > 0;
                   const isPeeking = peekTokenId === token.id;
+                  const isHighlighted = activeTokenId === token.id;
+                  const tokenTimestamp = hasAudio
+                    ? getTokenTimestamp(token, activeSpeed)
+                    : undefined;
 
                   if (showTranslation) {
                     return (
                       <InterlinearPair
                         key={token.id}
+                        dataTokenId={token.id}
                         en={token.en}
                         fr={token.fr}
-                        className="group rounded px-1 py-0 -mx-0.5 hover:bg-blue-50/70 transition-colors"
+                        highlighted={isHighlighted}
+                        onClick={
+                          tokenTimestamp !== undefined
+                            ? () => handleSeekToToken(tokenTimestamp)
+                            : undefined
+                        }
+                        title={
+                          tokenTimestamp !== undefined
+                            ? `Jump audio to ${token.fr}`
+                            : undefined
+                        }
+                        className={`group rounded px-1 py-0 -mx-0.5 transition-colors ${
+                          tokenTimestamp !== undefined
+                            ? 'cursor-pointer hover:bg-blue-50/70'
+                            : 'hover:bg-blue-50/70'
+                        }`}
                       />
                     );
                   }
@@ -173,15 +310,18 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     <React.Fragment key={token.id}>
                       <button
                         type="button"
+                        data-token-id={token.id}
                         onClick={() =>
                           setPeekTokenId((prev) => (prev === token.id ? null : token.id))
                         }
-                        className={`relative inline text-left rounded px-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
-                          isPeeking
-                            ? 'bg-blue-100 text-blue-950'
-                            : hasGloss
-                              ? 'hover:bg-zinc-100 cursor-pointer'
-                              : 'cursor-default'
+                        className={`relative inline text-left rounded px-0.5 scroll-mt-40 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                          isHighlighted
+                            ? 'bg-blue-100/95 ring-1 ring-blue-300 text-blue-950'
+                            : isPeeking
+                              ? 'bg-blue-100 text-blue-950'
+                              : hasGloss
+                                ? 'hover:bg-zinc-100 cursor-pointer'
+                                : 'cursor-default'
                         }`}
                       >
                         <RichInlineText text={token.fr} />

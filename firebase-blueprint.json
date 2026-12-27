@@ -35,6 +35,12 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "courseId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-z]{2}-[a-z]{2}$",
+          "description": "Language learning pair identifier (e.g. fr-en, es-en). Defaults to fr-en."
+        },
         "title": {
           "type": "string",
           "minLength": 1,
@@ -75,6 +81,10 @@
         "exercises": {
           "type": "object",
           "description": "Structured content for the 13 end-of-chapter exercise sections."
+        },
+        "audio": {
+          "type": "object",
+          "description": "Optional slow and natural pace chapter audio tracks with hosted URLs, labels, and durations."
         },
         "isPublished": {
           "type": "boolean",
@@ -158,8 +168,14 @@
         },
         "bookKey": {
           "type": "string",
-          "maxLength": 10,
-          "pattern": "^(A1|A2|B1|B2|C1|C2)-[12]$"
+          "maxLength": 32,
+          "pattern": "^([a-z]{2}-[a-z]{2}__)?(A1|A2|B1|B2|C1|C2)-[12]$"
+        },
+        "courseId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-z]{2}-[a-z]{2}$",
+          "description": "Language learning pair identifier (e.g. fr-en, es-en). Defaults to fr-en."
         },
         "title": {
           "type": "string",

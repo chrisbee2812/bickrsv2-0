@@ -89,6 +89,10 @@ const DistributedLine: React.FC<DistributedLineProps> = ({ text, className }) =>
 interface InterlinearPairProps {
   en: string;
   fr: string;
+  dataTokenId?: string;
+  highlighted?: boolean;
+  onClick?: () => void;
+  title?: string;
   className?: string;
   enClassName?: string;
   frClassName?: string;
@@ -97,19 +101,47 @@ interface InterlinearPairProps {
 export const InterlinearPair: React.FC<InterlinearPairProps> = ({
   en,
   fr,
+  dataTokenId,
+  highlighted = false,
+  onClick,
+  title,
   className = '',
   enClassName = 'text-[11px] sm:text-[12px] font-sans font-medium leading-[1.05] mb-0.5 text-blue-700',
   frClassName = 'font-serif text-[19px] sm:text-[21px] leading-[1.12] text-zinc-900',
 }) => {
   const hasGloss = en.trim().length > 0;
+  const highlightClass = highlighted
+    ? 'bg-blue-100/95 ring-1 ring-blue-300 text-blue-950'
+    : '';
+  const interactiveClass = onClick ? 'cursor-pointer' : '';
 
   return (
-    <span className={`interlinear-pair ${className}`}>
+    <span
+      data-token-id={dataTokenId}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      title={title}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={`interlinear-pair scroll-mt-40 ${highlightClass} ${interactiveClass} ${className}`}
+    >
       <DistributedLine
         text={hasGloss ? en : ''}
         className={`${enClassName} ${hasGloss ? '' : 'text-transparent select-none'}`}
       />
-      <DistributedLine text={fr} className={frClassName} />
+      <DistributedLine
+        text={fr}
+        className={`${frClassName} ${highlighted ? 'text-blue-950 font-medium' : ''}`}
+      />
     </span>
   );
 };

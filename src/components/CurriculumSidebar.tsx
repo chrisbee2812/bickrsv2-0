@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookMarked, BookOpen, ChevronRight, FileText, LogIn, LogOut, Plus } from 'lucide-react';
+import { BookMarked, BookOpen, ChevronRight, FileText, Headphones, LogIn, LogOut, Plus } from 'lucide-react';
 import {
   CEFR_LEVELS,
   LEVEL_PARTS,
@@ -8,6 +8,12 @@ import {
   type Chapter,
   type PartNumber,
 } from '../types';
+import {
+  DEFAULT_COURSE_ID,
+  getScopedBookKey,
+  type LanguageCourse,
+} from '../config/languages';
+import { getAvailableAudioSpeeds } from '../utils/audioSync';
 
 interface CurriculumSidebarProps {
   chapters: Chapter[];
@@ -19,6 +25,9 @@ interface CurriculumSidebarProps {
       appendixSections?: BookIntroSection[];
     }
   >;
+  courses?: LanguageCourse[];
+  selectedCourseId?: string;
+  onSelectCourse?: (courseId: string) => void;
   selectedLevelPartKey: string;
   selectedChapterId: string | null;
   isIntroActive: boolean;
@@ -38,6 +47,9 @@ interface CurriculumSidebarProps {
 export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
   chapters,
   booksData,
+  courses = [],
+  selectedCourseId = DEFAULT_COURSE_ID,
+  onSelectCourse,
   selectedLevelPartKey,
   selectedChapterId,
   isIntroActive,
@@ -55,11 +67,29 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
 }) => {
   return (
     <aside className="w-full lg:w-72 shrink-0 bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col">
-      <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50/70">
-        <div className="text-xs font-medium text-zinc-500">Curriculum</div>
-        <h2 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
-          A1 – C2 Book Parts
-        </h2>
+      <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50/70 space-y-2">
+        <div>
+          <div className="text-xs font-medium text-zinc-500">Curriculum</div>
+          <h2 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
+            A1 – C2 Book Parts
+          </h2>
+        </div>
+
+        {/* Rendered automatically once more than one language course is enabled */}
+        {courses.length > 1 && onSelectCourse && (
+          <select
+            value={selectedCourseId}
+            onChange={(e) => onSelectCourse(e.target.value)}
+            aria-label="Select language course"
+            className="w-full px-2.5 py-1.5 text-xs font-medium text-zinc-800 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+          >
+            {courses.map((course) => (
+              <option key={course.id} value={course.id}>
+                {course.label}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <div className="divide-y divide-zinc-100 max-h-[68vh] overflow-y-auto">
@@ -75,13 +105,17 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                   .filter((c) => c.level === lp.level && c.part === lp.part)
                   .sort((a, b) => a.chapterNumber - b.chapterNumber);
                 const isActivePart = selectedLevelPartKey === lp.key;
-                const displayBookTitle = booksData[lp.key]?.title?.trim() || lp.subtitle;
+                const scopedKey = getScopedBookKey(lp.key, selectedCourseId);
+                const displayBookTitle =
+                  booksData[scopedKey]?.title?.trim() ||
+                  booksData[lp.key]?.title?.trim() ||
+                  lp.subtitle;
 
                 return (
                   <div key={lp.key} className="px-2">
                     <div
                       className={`flex items-center justify-between gap-1 rounded-lg px-3 py-2 transition-colors ${
-                        isActivePart ? 'bg-blue-50/80 text-blue-900' : 'hover:bg-zinc-50 text-zinc-500'
+                        isActivePart ? 'bg-blue-50/80 text-blue-900' : 'hover:bg-zinc-50'
                       }`}
                     >
                       <button
@@ -134,6 +168,7 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                         {partChapters.map((ch) => {
                           const isSelected =
                             !isIntroActive && !isAppendixActive && selectedChapterId === ch.id;
+                          const hasAudio = getAvailableAudioSpeeds(ch.audio).length > 0;
                           return (
                             <button
                               key={ch.id}
@@ -151,7 +186,15 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                                   {ch.chapterNumber}. {ch.title || 'Untitled'}
                                 </span>
                               </span>
-                              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                              <span className="flex items-center gap-1 shrink-0">
+                                {hasAudio && (
+                                  <Headphones
+                                    className={`w-3 h-3 ${isSelected ? 'text-blue-300' : 'text-blue-600/80'}`}
+                                    aria-label="Audio available"
+                                  />
+                                )}
+                                <ChevronRight className="w-3 h-3 opacity-60" />
+                              </span>
                             </button>
                           );
                         })}
