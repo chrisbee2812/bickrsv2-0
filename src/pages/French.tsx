@@ -41,7 +41,7 @@ import { ChapterQuiz } from '../components/ChapterQuiz';
 import { ChapterEditor } from '../components/ChapterEditor';
 import { FrenchAccentBar } from '../components/FrenchAccentBar';
 import { BookIntroView } from '../components/BookIntroView';
-import 'french.css';
+import './french.css';
 
 type WorkspaceMode = 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
 
