@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Headphones,
+  Highlighter,
   Pause,
   Play,
   RotateCcw,
@@ -23,8 +24,8 @@ interface ChapterAudioPlayerProps {
   isPlaying: boolean;
   playbackRate: number;
   autoScroll: boolean;
+  highlightText: boolean;
   seekRequest: { time: number; seq: number } | null;
-  playCommand?: { speed: AudioTrackSpeed; action: 'play' | 'pause'; seq: number } | null;
   syncedCount: number;
   totalTokens: number;
   onTimeChange: (time: number) => void;
@@ -32,7 +33,10 @@ interface ChapterAudioPlayerProps {
   onPlayingChange: (playing: boolean) => void;
   onPlaybackRateChange: (rate: number) => void;
   onToggleAutoScroll: () => void;
+  onToggleHighlightText: () => void;
 }
+
+const ALL_SPEEDS: AudioTrackSpeed[] = ['slow', 'natural'];
 
 export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   audio,
@@ -43,8 +47,8 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   isPlaying,
   playbackRate,
   autoScroll,
+  highlightText,
   seekRequest,
-  playCommand,
   syncedCount,
   totalTokens,
   onTimeChange,
@@ -52,15 +56,15 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   onPlayingChange,
   onPlaybackRateChange,
   onToggleAutoScroll,
+  onToggleHighlightText,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingPlaySeqRef = useRef<number | null>(null);
-  const lastHandledPlaySeqRef = useRef<number | null>(null);
   const [audioError, setAudioError] = React.useState<string | null>(null);
 
   const availableSpeeds = getAvailableAudioSpeeds(audio);
   const track = audio?.[activeSpeed];
   const srcUrl = normalizeAudioUrl(track?.url || '');
+  const hasActiveTrack = Boolean(srcUrl);
 
   // Reset error and sync element playback rate when track changes
   useEffect(() => {
@@ -72,44 +76,7 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
     onPlayingChange(false);
     onTimeChange(0);
     onDurationChange(track?.duration || 0);
-
-    // If a header button switched tracks and requested immediate playback, start once src updates
-    if (pendingPlaySeqRef.current !== null && srcUrl) {
-      pendingPlaySeqRef.current = null;
-      el.load();
-      el.play().catch(() => {
-        setAudioError('Could not play this audio file. Check that the link is publicly accessible.');
-        onPlayingChange(false);
-      });
-    }
   }, [srcUrl, activeSpeed]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Handle play/pause commands triggered from inline chapter header buttons
-  useEffect(() => {
-    if (!playCommand || playCommand.seq === lastHandledPlaySeqRef.current) return;
-    lastHandledPlaySeqRef.current = playCommand.seq;
-    const el = audioRef.current;
-
-    if (playCommand.action === 'pause') {
-      pendingPlaySeqRef.current = null;
-      el?.pause();
-      return;
-    }
-
-    if (playCommand.speed !== activeSpeed) {
-      pendingPlaySeqRef.current = playCommand.seq;
-      onChangeSpeed(playCommand.speed);
-      return;
-    }
-
-    if (el && srcUrl) {
-      setAudioError(null);
-      el.play().catch(() => {
-        setAudioError('Could not play this audio file. Check that the link is publicly accessible.');
-        onPlayingChange(false);
-      });
-    }
-  }, [playCommand, activeSpeed, srcUrl, onChangeSpeed, onPlayingChange]);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -122,15 +89,18 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   useEffect(() => {
     if (!seekRequest) return;
     const el = audioRef.current;
-    if (!el) return;
-    const target = Math.max(0, Math.min(seekRequest.time, Number.isFinite(el.duration) ? el.duration : seekRequest.time));
+    if (!el || !hasActiveTrack) return;
+    const target = Math.max(
+      0,
+      Math.min(seekRequest.time, Number.isFinite(el.duration) ? el.duration : seekRequest.time),
+    );
     el.currentTime = target;
     onTimeChange(target);
-  }, [seekRequest, onTimeChange]);
+  }, [seekRequest, hasActiveTrack, onTimeChange]);
 
   // Smoothly poll currentTime via requestAnimationFrame while playing for crisp word highlighting
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || !hasActiveTrack) return;
     let rafId = 0;
     const tick = () => {
       const el = audioRef.current;
@@ -141,15 +111,11 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, onTimeChange]);
-
-  if (availableSpeeds.length === 0 || !srcUrl) {
-    return null;
-  }
+  }, [isPlaying, hasActiveTrack, onTimeChange]);
 
   const togglePlay = async () => {
     const el = audioRef.current;
-    if (!el) return;
+    if (!el || !hasActiveTrack) return;
     setAudioError(null);
     if (el.paused) {
       try {
@@ -165,8 +131,10 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
 
   const skipBy = (delta: number) => {
     const el = audioRef.current;
-    if (!el) return;
-    const maxTime = Number.isFinite(el.duration) ? el.duration : duration || el.currentTime + Math.max(0, delta);
+    if (!el || !hasActiveTrack) return;
+    const maxTime = Number.isFinite(el.duration)
+      ? el.duration
+      : duration || el.currentTime + Math.max(0, delta);
     const next = Math.max(0, Math.min(maxTime, el.currentTime + delta));
     el.currentTime = next;
     onTimeChange(next);
@@ -174,7 +142,7 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
 
   const handleScrub = (nextTime: number) => {
     const el = audioRef.current;
-    if (!el) return;
+    if (!el || !hasActiveTrack) return;
     el.currentTime = nextTime;
     onTimeChange(nextTime);
   };
@@ -183,49 +151,55 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
 
   return (
     <div className="sticky top-15.25 z-20 px-6 sm:px-10 py-3 bg-[#FAF9F6]/95 backdrop-blur border-b border-zinc-200">
-      <audio
-        ref={audioRef}
-        src={srcUrl}
-        preload="metadata"
-        onLoadedMetadata={(e) => {
-          const dur = e.currentTarget.duration;
-          if (Number.isFinite(dur) && dur > 0) {
-            onDurationChange(dur);
-          }
-          e.currentTarget.playbackRate = playbackRate;
-        }}
-        onPlay={() => onPlayingChange(true)}
-        onPause={() => onPlayingChange(false)}
-        onEnded={() => {
-          onPlayingChange(false);
-          onTimeChange(0);
-        }}
-        onTimeUpdate={(e) => {
-          onTimeChange(e.currentTarget.currentTime);
-        }}
-        onError={() => {
-          onPlayingChange(false);
-          setAudioError('Unable to load this audio track. Verify the URL supports direct streaming.');
-        }}
-      />
+      {hasActiveTrack && (
+        <audio
+          ref={audioRef}
+          src={srcUrl}
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            const dur = e.currentTarget.duration;
+            if (Number.isFinite(dur) && dur > 0) {
+              onDurationChange(dur);
+            }
+            e.currentTarget.playbackRate = playbackRate;
+          }}
+          onPlay={() => onPlayingChange(true)}
+          onPause={() => onPlayingChange(false)}
+          onEnded={() => {
+            onPlayingChange(false);
+            onTimeChange(0);
+          }}
+          onTimeUpdate={(e) => {
+            onTimeChange(e.currentTarget.currentTime);
+          }}
+          onError={() => {
+            onPlayingChange(false);
+            setAudioError('Unable to load this audio track. Verify the URL supports direct streaming.');
+          }}
+        />
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
-        {/* Track speed switcher (Slow / Natural) */}
+        {/* Track speed switcher (Slow / Normal) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <Headphones className="w-3.5 h-3.5 text-blue-700" />
+          <Headphones className={`w-3.5 h-3.5 ${availableSpeeds.length > 0 ? 'text-blue-700' : 'text-zinc-400'}`} />
           <div className="inline-flex p-0.5 bg-zinc-200/70 rounded-lg">
-            {availableSpeeds.map((speed) => {
-              const isSelected = activeSpeed === speed;
-              const label =
-                speed === 'slow'
-                  ? audio?.slow?.label?.trim() || 'Slow'
-                  : audio?.natural?.label?.trim() || 'Natural';
+            {ALL_SPEEDS.map((speed) => {
+              const isAvailable = availableSpeeds.includes(speed);
+              const isSelected = activeSpeed === speed && isAvailable;
+              const label = speed === 'slow' ? 'Slow' : 'Normal';
               return (
                 <button
                   key={speed}
                   type="button"
+                  disabled={!isAvailable}
                   onClick={() => onChangeSpeed(speed)}
-                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  title={
+                    isAvailable
+                      ? `Switch to ${label.toLowerCase()} pace audio`
+                      : `No ${label.toLowerCase()} pace audio file linked yet`
+                  }
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                     isSelected
                       ? 'bg-white text-zinc-900 shadow-sm'
                       : 'text-zinc-600 hover:text-zinc-900'
@@ -242,34 +216,37 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            disabled={!hasActiveTrack}
             onClick={() => skipBy(-5)}
             title="Back 5 seconds"
             aria-label="Back 5 seconds"
-            className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/70 rounded-lg transition-colors"
+            className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/70 rounded-lg transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            disabled={!hasActiveTrack}
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-700 hover:bg-blue-800 text-white transition-colors shrink-0"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-700 hover:bg-blue-800 text-white transition-colors shrink-0 disabled:bg-zinc-300 disabled:cursor-not-allowed"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
           </button>
           <button
             type="button"
+            disabled={!hasActiveTrack}
             onClick={() => skipBy(5)}
             title="Forward 5 seconds"
             aria-label="Forward 5 seconds"
-            className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/70 rounded-lg transition-colors"
+            className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/70 rounded-lg transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <RotateCw className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* Progress scrubber */}
-        <div className="flex-1 min-w-40 flex items-center gap-2.5">
+        <div className="flex-1 min-w-37.5 flex items-center gap-2.5">
           <span className="text-[11px] font-mono tabular-nums text-zinc-500 w-9 text-right shrink-0">
             {formatTimestamp(currentTime, false)}
           </span>
@@ -278,23 +255,25 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
             min={0}
             max={effectiveDuration}
             step={0.05}
+            disabled={!hasActiveTrack}
             value={Math.min(currentTime, effectiveDuration)}
             onChange={(e) => handleScrub(Number(e.target.value))}
             aria-label="Seek audio position"
-            className="flex-1 accent-blue-700 h-1.5 bg-zinc-200 rounded-lg cursor-pointer"
+            className="flex-1 accent-blue-700 h-1.5 bg-zinc-200 rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           />
           <span className="text-[11px] font-mono tabular-nums text-zinc-500 w-9 shrink-0">
             {formatTimestamp(duration, false)}
           </span>
         </div>
 
-        {/* Playback rate & Auto-scroll */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Playback rate, Highlight toggle & Auto-scroll */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
             value={playbackRate}
+            disabled={!hasActiveTrack}
             onChange={(e) => onPlaybackRateChange(Number(e.target.value))}
             aria-label="Playback speed"
-            className="px-2 py-1 text-[11px] font-mono text-zinc-700 bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-blue-600"
+            className="px-2 py-1 text-[11px] font-mono text-zinc-700 bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-blue-600 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <option value={0.75}>0.75×</option>
             <option value={1}>1×</option>
@@ -303,11 +282,28 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
 
           <button
             type="button"
+            disabled={!hasActiveTrack || syncedCount === 0}
+            onClick={onToggleHighlightText}
+            aria-pressed={highlightText}
+            title="Highlight the current word or phrase while audio plays"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+              highlightText && hasActiveTrack && syncedCount > 0
+                ? 'bg-blue-50 border-blue-200 text-blue-800'
+                : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+            }`}
+          >
+            <Highlighter className="w-3 h-3" />
+            Highlight
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasActiveTrack || syncedCount === 0}
             onClick={onToggleAutoScroll}
             aria-pressed={autoScroll}
             title="Automatically scroll text to follow the audio"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
-              autoScroll
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+              autoScroll && hasActiveTrack && syncedCount > 0
                 ? 'bg-blue-50 border-blue-200 text-blue-800'
                 : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
             }`}
@@ -318,13 +314,20 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
         </div>
       </div>
 
-      {syncedCount > 0 && !audioError && (
+      {!hasActiveTrack && (
+        <p className="mt-1.5 text-[11px] text-zinc-500">
+          No audio file linked to this chapter yet.
+        </p>
+      )}
+
+      {hasActiveTrack && syncedCount > 0 && !audioError && (
         <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-500">
           <span>
-            {syncedCount}/{totalTokens} segments synced for highlighting
+            {syncedCount}/{totalTokens} segments synced
           </span>
           <span className="hidden sm:inline">
-            {autoScroll ? 'Text follows playback automatically' : 'Auto-scroll paused'}
+            {highlightText ? 'Highlighting on' : 'Highlighting off'} ·{' '}
+            {autoScroll ? 'Auto-scroll on' : 'Auto-scroll off'}
           </span>
         </div>
       )}

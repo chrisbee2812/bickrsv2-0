@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Eye, EyeOff, Pause, Pencil, Play, GraduationCap } from 'lucide-react';
+import { BookOpen, Eye, EyeOff, Pencil, GraduationCap } from 'lucide-react';
 import type { AudioTrackSpeed, Chapter } from '../types';
 import { getCourseById, type LanguageCourse } from '../config/languages';
 import {
@@ -50,16 +50,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [highlightText, setHighlightText] = useState(true);
   const [seekRequest, setSeekRequest] = useState<{ time: number; seq: number } | null>(null);
-  const [playCommand, setPlayCommand] = useState<{
-    speed: AudioTrackSpeed;
-    action: 'play' | 'pause';
-    seq: number;
-  } | null>(null);
   const lastScrolledTokenRef = useRef<string | null>(null);
-
-  const hasSlowAudio = availableSpeeds.includes('slow');
-  const hasNormalAudio = availableSpeeds.includes('natural');
 
   // Reset audio state cleanly when switching chapters or when available tracks change
   useEffect(() => {
@@ -69,19 +62,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setDuration(0);
     setIsPlaying(false);
     setSeekRequest(null);
-    setPlayCommand(null);
     lastScrolledTokenRef.current = null;
   }, [chapter.id, availableSpeeds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleHeaderAudioClick = (speed: AudioTrackSpeed) => {
-    if (!availableSpeeds.includes(speed)) return;
-    lastScrolledTokenRef.current = null;
-    if (isPlaying && activeSpeed === speed) {
-      setPlayCommand((prev) => ({ speed, action: 'pause', seq: (prev?.seq || 0) + 1 }));
-    } else {
-      setPlayCommand((prev) => ({ speed, action: 'play', seq: (prev?.seq || 0) + 1 }));
-    }
-  };
 
   const handleTimeChange = useCallback((t: number) => {
     setCurrentTime(t);
@@ -213,62 +195,6 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               {showTranslation ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               {showTranslation ? 'Inline Translation: On' : 'Inline Translation: Off'}
             </button>
-
-            <button
-              type="button"
-              disabled={!hasSlowAudio}
-              onClick={() => handleHeaderAudioClick('slow')}
-              title={
-                hasSlowAudio
-                  ? isPlaying && activeSpeed === 'slow'
-                    ? 'Pause slow pace audio'
-                    : 'Play slow pace audio'
-                  : 'No slow audio file linked to this chapter yet'
-              }
-              aria-pressed={hasSlowAudio && isPlaying && activeSpeed === 'slow'}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400 disabled:border-zinc-200 ${
-                hasSlowAudio && isPlaying && activeSpeed === 'slow'
-                  ? 'bg-blue-700 border-blue-700 text-white hover:bg-blue-800'
-                  : hasSlowAudio && activeSpeed === 'slow'
-                    ? 'bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100/80'
-                    : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
-              }`}
-            >
-              {isPlaying && activeSpeed === 'slow' ? (
-                <Pause className="w-3.5 h-3.5" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
-              )}
-              {isPlaying && activeSpeed === 'slow' ? 'Pause Slow' : 'Play Slow'}
-            </button>
-
-            <button
-              type="button"
-              disabled={!hasNormalAudio}
-              onClick={() => handleHeaderAudioClick('natural')}
-              title={
-                hasNormalAudio
-                  ? isPlaying && activeSpeed === 'natural'
-                    ? 'Pause normal speed audio'
-                    : 'Play normal speed audio'
-                  : 'No normal speed audio file linked to this chapter yet'
-              }
-              aria-pressed={hasNormalAudio && isPlaying && activeSpeed === 'natural'}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400 disabled:border-zinc-200 ${
-                hasNormalAudio && isPlaying && activeSpeed === 'natural'
-                  ? 'bg-blue-700 border-blue-700 text-white hover:bg-blue-800'
-                  : hasNormalAudio && activeSpeed === 'natural'
-                    ? 'bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100/80'
-                    : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
-              }`}
-            >
-              {isPlaying && activeSpeed === 'natural' ? (
-                <Pause className="w-3.5 h-3.5" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
-              )}
-              {isPlaying && activeSpeed === 'natural' ? 'Pause Normal' : 'Play Normal'}
-            </button>
           </div>
 
           {!showTranslation && totalTokens > 0 ? (
@@ -286,31 +212,30 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         </div>
       </div>
 
-      {/* Sticky Audio Bar (renders only when at least one track is linked) */}
-      {hasAudio && (
-        <ChapterAudioPlayer
-          audio={chapter.audio}
-          activeSpeed={activeSpeed}
-          onChangeSpeed={(speed) => {
-            setActiveSpeed(speed);
-            lastScrolledTokenRef.current = null;
-          }}
-          currentTime={currentTime}
-          duration={duration}
-          isPlaying={isPlaying}
-          playbackRate={playbackRate}
-          autoScroll={autoScroll}
-          seekRequest={seekRequest}
-          playCommand={playCommand}
-          syncedCount={syncedCount}
-          totalTokens={totalTokens}
-          onTimeChange={handleTimeChange}
-          onDurationChange={handleDurationChange}
-          onPlayingChange={handlePlayingChange}
-          onPlaybackRateChange={setPlaybackRate}
-          onToggleAutoScroll={() => setAutoScroll((prev) => !prev)}
-        />
-      )}
+      {/* Always-visible Sticky Audio Bar */}
+      <ChapterAudioPlayer
+        audio={chapter.audio}
+        activeSpeed={activeSpeed}
+        onChangeSpeed={(speed) => {
+          setActiveSpeed(speed);
+          lastScrolledTokenRef.current = null;
+        }}
+        currentTime={currentTime}
+        duration={duration}
+        isPlaying={isPlaying}
+        playbackRate={playbackRate}
+        autoScroll={autoScroll}
+        highlightText={highlightText}
+        seekRequest={seekRequest}
+        syncedCount={syncedCount}
+        totalTokens={totalTokens}
+        onTimeChange={handleTimeChange}
+        onDurationChange={handleDurationChange}
+        onPlayingChange={handlePlayingChange}
+        onPlaybackRateChange={setPlaybackRate}
+        onToggleAutoScroll={() => setAutoScroll((prev) => !prev)}
+        onToggleHighlightText={() => setHighlightText((prev) => !prev)}
+      />
 
       {/* Book Prose Area */}
       <div className="px-6 sm:px-10 py-8 sm:py-10">
@@ -350,7 +275,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 {paragraph.tokens.map((token, idx) => {
                   const hasGloss = token.en.trim().length > 0;
                   const isPeeking = peekTokenId === token.id;
-                  const isHighlighted = activeTokenId === token.id;
+                  const isHighlighted = highlightText && activeTokenId === token.id;
                   const tokenTimestamp = hasAudio
                     ? getTokenTimestamp(token, activeSpeed)
                     : undefined;

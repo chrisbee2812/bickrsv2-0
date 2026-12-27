@@ -984,7 +984,7 @@ function WorkbookShell() {
         )}
       </main>
 
-      <FrenchAccentBar />
+      {(mode === 'quiz' || mode === 'editor') && <FrenchAccentBar />}
     </div>
   );
 }
