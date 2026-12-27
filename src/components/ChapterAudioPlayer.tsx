@@ -24,6 +24,7 @@ interface ChapterAudioPlayerProps {
   playbackRate: number;
   autoScroll: boolean;
   seekRequest: { time: number; seq: number } | null;
+  playCommand?: { speed: AudioTrackSpeed; action: 'play' | 'pause'; seq: number } | null;
   syncedCount: number;
   totalTokens: number;
   onTimeChange: (time: number) => void;
@@ -43,6 +44,7 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   playbackRate,
   autoScroll,
   seekRequest,
+  playCommand,
   syncedCount,
   totalTokens,
   onTimeChange,
@@ -52,6 +54,8 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
   onToggleAutoScroll,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingPlaySeqRef = useRef<number | null>(null);
+  const lastHandledPlaySeqRef = useRef<number | null>(null);
   const [audioError, setAudioError] = React.useState<string | null>(null);
 
   const availableSpeeds = getAvailableAudioSpeeds(audio);
@@ -68,7 +72,44 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
     onPlayingChange(false);
     onTimeChange(0);
     onDurationChange(track?.duration || 0);
+
+    // If a header button switched tracks and requested immediate playback, start once src updates
+    if (pendingPlaySeqRef.current !== null && srcUrl) {
+      pendingPlaySeqRef.current = null;
+      el.load();
+      el.play().catch(() => {
+        setAudioError('Could not play this audio file. Check that the link is publicly accessible.');
+        onPlayingChange(false);
+      });
+    }
   }, [srcUrl, activeSpeed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Handle play/pause commands triggered from inline chapter header buttons
+  useEffect(() => {
+    if (!playCommand || playCommand.seq === lastHandledPlaySeqRef.current) return;
+    lastHandledPlaySeqRef.current = playCommand.seq;
+    const el = audioRef.current;
+
+    if (playCommand.action === 'pause') {
+      pendingPlaySeqRef.current = null;
+      el?.pause();
+      return;
+    }
+
+    if (playCommand.speed !== activeSpeed) {
+      pendingPlaySeqRef.current = playCommand.seq;
+      onChangeSpeed(playCommand.speed);
+      return;
+    }
+
+    if (el && srcUrl) {
+      setAudioError(null);
+      el.play().catch(() => {
+        setAudioError('Could not play this audio file. Check that the link is publicly accessible.');
+        onPlayingChange(false);
+      });
+    }
+  }, [playCommand, activeSpeed, srcUrl, onChangeSpeed, onPlayingChange]);
 
   useEffect(() => {
     const el = audioRef.current;

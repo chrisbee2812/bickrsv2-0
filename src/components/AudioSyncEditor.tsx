@@ -296,7 +296,14 @@ export const AudioSyncEditor: React.FC<AudioSyncEditorProps> = ({
         ...prev,
         [speed]: `Uploaded "${file.name}" and linked to this chapter.`,
       }));
-    } catch {
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const reason =
+        code === 'storage/unauthorized'
+          ? 'Storage security rules blocked the upload (check your Firebase Storage rules).'
+          : code === 'storage/bucket-not-found' || code === 'storage/project-not-found'
+            ? 'Firebase Storage bucket has not been enabled yet.'
+            : `Firebase Storage isn't enabled for direct uploads yet${code ? ` (${code})` : ''}.`;
       // Load locally in-browser so the author can still stamp word timestamps immediately
       const previewUrl = URL.createObjectURL(file);
       setLocalPreviewUrls((prev) => {
@@ -307,7 +314,7 @@ export const AudioSyncEditor: React.FC<AudioSyncEditorProps> = ({
       setUploadNotice((prev) => ({
         ...prev,
         [speed]:
-          `Firebase Storage isn't enabled for direct uploads yet. "${file.name}" is loaded temporarily so you can sync timestamps now — paste a hosted MP3/M4A URL above to share it with readers.`,
+          `${reason} "${file.name}" is loaded temporarily inside this editor only (it won't save to the chapter reader) — enable Firebase Storage or paste a hosted MP3/M4A URL above.`,
       }));
     } finally {
       setUploading((prev) => ({ ...prev, [speed]: false }));
@@ -438,10 +445,21 @@ export const AudioSyncEditor: React.FC<AudioSyncEditorProps> = ({
               {track.fileName}
             </span>
           )}
+          {hasLocalOnly && !track?.url && (
+            <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+              Local preview only (not saved)
+            </span>
+          )}
         </div>
 
         {notice && (
-          <p className="text-[11px] leading-relaxed text-zinc-700 bg-white border border-zinc-200 rounded-md px-2.5 py-1.5">
+          <p
+            className={`text-[11px] leading-relaxed rounded-md px-2.5 py-1.5 border ${
+              hasLocalOnly && !track?.url
+                ? 'text-amber-900 bg-amber-50/70 border-amber-200'
+                : 'text-emerald-900 bg-emerald-50/60 border-emerald-200'
+            }`}
+          >
             {notice}
           </p>
         )}
