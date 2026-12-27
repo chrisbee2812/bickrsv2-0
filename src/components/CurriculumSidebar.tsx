@@ -1,5 +1,5 @@
-import React from 'react';
-import { BookMarked, BookOpen, ChevronRight, FileText, Headphones, LogIn, LogOut, Plus } from 'lucide-react';
+import React, { useState } from 'react';
+import { BookMarked, BookOpen, ChevronDown, ChevronRight, FileText, Headphones, LogIn, LogOut, Plus } from 'lucide-react';
 import {
   CEFR_LEVELS,
   LEVEL_PARTS,
@@ -65,9 +65,49 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
   onSignIn,
   onSignOut,
 }) => {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const activeLevelPart =
+    LEVEL_PARTS.find((lp) => lp.key === selectedLevelPartKey) || LEVEL_PARTS[0];
+  const activeChapterObj = selectedChapterId
+    ? chapters.find((c) => c.id === selectedChapterId)
+    : undefined;
+  const mobileSummaryLabel = isIntroActive
+    ? 'Book Introduction'
+    : isAppendixActive
+      ? 'Book Appendix'
+      : activeChapterObj
+        ? `${activeChapterObj.chapterNumber}. ${activeChapterObj.title || 'Untitled'}`
+        : activeLevelPart.label;
+
   return (
     <aside className="w-full lg:w-72 shrink-0 bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col">
-      <div className="px-5 py-4 border-b border-zinc-200 bg-zinc-50/70 space-y-2">
+      {/* Mobile collapsible dropdown trigger */}
+      <button
+        type="button"
+        onClick={() => setMobileOpen((prev) => !prev)}
+        aria-expanded={mobileOpen}
+        aria-controls="curriculum-menu-body"
+        className="lg:hidden w-full px-4 py-3 bg-zinc-50/70 hover:bg-zinc-100/70 flex items-center justify-between gap-3 text-left transition-colors"
+      >
+        <div className="min-w-0">
+          <div className="text-[11px] font-medium text-zinc-500 truncate">
+            Chapters &amp; Books · {activeLevelPart.label}
+          </div>
+          <div className="font-serif text-base font-semibold text-zinc-900 truncate">
+            {mobileSummaryLabel}
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 shrink-0">
+          {mobileOpen ? 'Close' : 'Browse'}
+          <ChevronDown
+            className={`w-4 h-4 transition-transform ${mobileOpen ? 'rotate-180' : ''}`}
+          />
+        </span>
+      </button>
+
+      {/* Desktop permanent header */}
+      <div className="hidden lg:block px-5 py-4 border-b border-zinc-200 bg-zinc-50/70 space-y-2">
         <div>
           <div className="text-xs font-medium text-zinc-500">Curriculum</div>
           <h2 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
@@ -92,7 +132,29 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
         )}
       </div>
 
-      <div className="divide-y divide-zinc-100 max-h-[68vh] overflow-y-auto">
+      {/* Collapsible body on mobile, always shown on desktop */}
+      <div
+        id="curriculum-menu-body"
+        className={`${mobileOpen ? 'flex flex-col border-t border-zinc-200 lg:border-t-0' : 'hidden lg:flex lg:flex-col'} flex-1`}
+      >
+        {courses.length > 1 && onSelectCourse && (
+          <div className="lg:hidden px-4 py-2.5 border-b border-zinc-100 bg-zinc-50/40">
+            <select
+              value={selectedCourseId}
+              onChange={(e) => onSelectCourse(e.target.value)}
+              aria-label="Select language course"
+              className="w-full px-2.5 py-1.5 text-xs font-medium text-zinc-800 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>
+                  {course.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+      <div className="divide-y divide-zinc-100 max-h-[60vh] lg:max-h-[68vh] overflow-y-auto">
         {CEFR_LEVELS.map((level) => {
           const partsForLevel = LEVEL_PARTS.filter((lp) => lp.level === level);
           return (
@@ -137,7 +199,10 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                       {canEdit && (
                         <button
                           type="button"
-                          onClick={() => onCreateChapterInPart(lp.level, lp.part)}
+                          onClick={() => {
+                            setMobileOpen(false);
+                            onCreateChapterInPart(lp.level, lp.part);
+                          }}
                           title={`Add chapter to ${lp.label}`}
                           aria-label={`Add chapter to ${lp.label}`}
                           className="p-1 text-zinc-400 hover:text-blue-700 hover:bg-white rounded transition-colors shrink-0"
@@ -151,7 +216,10 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                       <div className="mt-1 mb-2 pl-3 space-y-0.5">
                         <button
                           type="button"
-                          onClick={() => onSelectIntro(lp.key)}
+                          onClick={() => {
+                            setMobileOpen(false);
+                            onSelectIntro(lp.key);
+                          }}
                           className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
                             isIntroActive
                               ? 'bg-zinc-900 text-white font-medium'
@@ -173,7 +241,10 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
                             <button
                               key={ch.id}
                               type="button"
-                              onClick={() => onSelectChapter(ch)}
+                              onClick={() => {
+                                setMobileOpen(false);
+                                onSelectChapter(ch);
+                              }}
                               className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
                                 isSelected
                                   ? 'bg-zinc-900 text-white font-medium'
@@ -201,7 +272,10 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => onSelectAppendix(lp.key)}
+                          onClick={() => {
+                            setMobileOpen(false);
+                            onSelectAppendix(lp.key);
+                          }}
                           className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-left text-xs transition-colors ${
                             isAppendixActive
                               ? 'bg-zinc-900 text-white font-medium'
@@ -247,6 +321,7 @@ export const CurriculumSidebar: React.FC<CurriculumSidebarProps> = ({
             Sign in
           </button>
         )}
+      </div>
       </div>
     </aside>
   );
