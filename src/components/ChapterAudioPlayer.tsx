@@ -273,7 +273,7 @@ export const ChapterAudioPlayer: React.FC<ChapterAudioPlayerProps> = ({
             disabled={!hasActiveTrack}
             onChange={(e) => onPlaybackRateChange(Number(e.target.value))}
             aria-label="Playback speed"
-            className="px-2 py-1 text-[11px] font-mono text-zinc-700 bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-blue-600 disabled:opacity-45 disabled:cursor-not-allowed"
+            className="px-2 py-1 text-[11px] font-mono text-zinc-900 bg-white border border-zinc-300 rounded-md focus:outline-none focus:border-blue-600 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <option value={0.75}>0.75×</option>
             <option value={1}>1×</option>

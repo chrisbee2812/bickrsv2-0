@@ -276,7 +276,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, level: e.target.value as CefrLevel }))
                 }
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
               >
                 {CEFR_LEVELS.map((lvl) => (
                   <option key={lvl} value={lvl}>
@@ -296,7 +296,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                     part: Number(e.target.value) as PartNumber,
                   }))
                 }
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
               >
                 <option value={1}>Part 1</option>
                 <option value={2}>Part 2</option>
@@ -316,7 +316,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                     chapterNumber: Math.max(1, Number(e.target.value) || 1),
                   }))
                 }
-                className="w-full px-3 py-2 text-sm font-mono border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
               />
             </div>
 
@@ -330,7 +330,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                 value={draft.title}
                 onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
                 placeholder="e.g. Un matin à Lyon"
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
               />
             </div>
           </div>
@@ -346,7 +346,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                 value={draft.subtitle}
                 onChange={(e) => setDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
                 placeholder="e.g. Ordering at a café and describing the morning weather"
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
               />
             </div>
 
@@ -367,7 +367,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                     return { ...prev, accessTier: val as 'free' | 'paid' };
                   });
                 }}
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
               >
                 <option value="default">Default (Chapter 1 free)</option>
                 <option value="free">Always Free Preview</option>
@@ -386,7 +386,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                 value={draft.frenchRawText}
                 onChange={(e) => setDraft((prev) => ({ ...prev, frenchRawText: e.target.value }))}
                 placeholder={`Enter or paste your ${targetName} chapter paragraphs here. Separate paragraphs with a blank line.`}
-                className="w-full px-3.5 py-3 font-serif text-base leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3.5 py-3 font-serif text-base leading-relaxed border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
               />
             </div>
 
@@ -399,7 +399,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                 value={draft.englishRawText}
                 onChange={(e) => setDraft((prev) => ({ ...prev, englishRawText: e.target.value }))}
                 placeholder={`Manually enter your ${nativeName} translation here for reference while aligning word-by-word and phrase-by-phrase.`}
-                className="w-full px-3.5 py-3 text-sm leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3.5 py-3 text-sm leading-relaxed border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
               />
             </div>
           </div>
@@ -581,7 +581,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                             }}
                             placeholder="English gloss"
                             aria-label={`English gloss for ${token.fr}`}
-                            className="w-full px-2 py-1 text-xs font-medium text-blue-800 bg-white border border-zinc-200 rounded focus:outline-none focus:border-blue-600 mb-1.5"
+                            className="w-full px-2 py-1 text-xs font-medium text-blue-800 bg-white border border-zinc-200 rounded focus:outline-none focus:border-blue-600 mb-1.5 placeholder:text-zinc-500"
                           />
 
                           {/* French Word or Phrase */}
@@ -592,7 +592,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                               handleUpdateToken(paraIdx, tokenIdx, 'fr', e.target.value)
                             }
                             aria-label="French segment"
-                            className="w-full px-2 py-1 font-serif text-sm font-medium text-zinc-900 bg-transparent border border-transparent hover:border-zinc-200 focus:bg-white focus:border-blue-600 rounded focus:outline-none"
+                            className="w-full px-2 py-1 font-serif text-sm font-medium text-zinc-900 bg-transparent border border-transparent hover:border-zinc-200 focus:bg-white focus:border-blue-600 rounded focus:outline-none placeholder:text-zinc-500"
                           />
 
                           {/* Alignment Actions */}

@@ -7,27 +7,42 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     color-scheme: light;
+    color: #18181b;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
   textarea,
-  select {
-    color: #09090b;
+  select,
+  option {
+    color-scheme: light;
+    color: #18181b;
   }
 
   input::placeholder,
   textarea::placeholder {
-    color: #9ca3af;
+    color: #71717a;
+    opacity: 1;
   }
 
   input:disabled,
   textarea:disabled,
   select:disabled {
     color: #71717a;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: #18181b;
+    box-shadow: 0 0 0 1000px #ffffff inset;
+    caret-color: #18181b;
   }
 
   @media (prefers-reduced-motion: reduce) {

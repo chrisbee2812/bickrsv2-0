@@ -52,7 +52,6 @@ import { FrenchAccentBar } from '../components/FrenchAccentBar';
 import { BookIntroView } from '../components/BookIntroView';
 import { HomePage } from '../components/HomePage';
 import { SiteInfoView } from '../components/SiteInfoView';
-import './french.css';
 
 type WorkspaceMode = 'home' | 'info' | 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
 
@@ -581,7 +580,7 @@ function WorkbookShell() {
               value={siteLocale}
               onChange={(e) => setSiteLocale(e.target.value as SiteLocale)}
               aria-label="Site language"
-              className="px-2 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              className="px-2 py-1.5 text-xs font-medium text-zinc-900 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
             >
               {activeSiteLocales.map((loc) => (
                 <option key={loc.code} value={loc.code}>
@@ -877,7 +876,7 @@ function WorkbookShell() {
                               }
                             }}
                             placeholder="Enter book title (e.g. Premiers Pas en France)"
-                            className="flex-1 min-w-55 max-w-md px-3 py-1.5 font-serif text-lg border border-blue-400 rounded-lg focus:outline-none focus:border-blue-600"
+                            className="flex-1 min-w-55 max-w-md px-3 py-1.5 font-serif text-lg text-zinc-900 placeholder:text-zinc-500 bg-white border border-blue-400 rounded-lg focus:outline-none focus:border-blue-600"
                           />
                           <button
                             type="button"

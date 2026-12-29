@@ -391,7 +391,7 @@ export const AudioSyncEditor: React.FC<AudioSyncEditorProps> = ({
               onChange={(e) => handleUpdateTrackUrl(speed, e.target.value)}
               onFocus={() => setActiveSpeed(speed)}
               placeholder="https://example.com/audio/chapter-1-slow.mp3"
-              className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              className="flex-1 min-w-0 px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
             />
             {(track?.url || hasLocalOnly) && (
               <button
@@ -785,7 +785,7 @@ export const AudioSyncEditor: React.FC<AudioSyncEditorProps> = ({
                             }
                           }}
                           aria-label={`Audio timestamp for ${tok.fr}`}
-                          className="w-16 px-1.5 py-1 text-[11px] font-mono bg-white border border-zinc-200 rounded focus:outline-none focus:border-blue-600"
+                          className="w-16 px-1.5 py-1 text-[11px] font-mono text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded focus:outline-none focus:border-blue-600"
                         />
 
                         <button

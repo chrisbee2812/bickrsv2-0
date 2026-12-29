@@ -372,7 +372,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                 {block.tokens.map((tok, tIdx) => (
                   <div
                     key={tok.id}
-                    className="p-2 bg-white border border-zinc-200 rounded-lg flex flex-col gap-1 min-w-30"
+                    className="p-2 bg-white border border-zinc-200 rounded-lg flex flex-col gap-1 min-w-32.5"
                   >
                     <input
                       type="text"
@@ -386,7 +386,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                         })
                       }
                       placeholder="English above"
-                      className="px-2 py-1 text-xs font-medium text-blue-800 placeholder:text-zinc-400 border border-zinc-200 rounded"
+                      className="px-2 py-1 text-xs font-medium text-blue-800 placeholder:text-zinc-500 bg-white border border-zinc-200 rounded"
                     />
                     <div className="flex items-center gap-1">
                       <input
@@ -401,7 +401,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                           })
                         }
                         placeholder="French below"
-                        className="flex-1 min-w-0 px-2 py-1 font-serif text-sm text-zinc-900 placeholder:text-zinc-400 border border-zinc-200 rounded"
+                        className="flex-1 min-w-0 px-2 py-1 font-serif text-sm text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-200 rounded"
                       />
                       <button
                         type="button"
