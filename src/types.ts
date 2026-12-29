@@ -49,6 +49,7 @@ export type ExerciseSectionKey =
   | 'comprehension'
   | 'reponds'
   | 'choixMultiple'
+  | 'comprehensionChooseForm'
   | 'vocabMatching'
   | 'completez'
   | 'association'
@@ -96,6 +97,13 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Three options per question',
     group: 'Compréhension de lecture',
     subsectionCode: 'C',
+  },
+  {
+    key: 'comprehensionChooseForm',
+    frenchTitle: 'Forme correcte',
+    englishSubtitle: 'Choose between two words/forms (optional)',
+    group: 'Compréhension de lecture',
+    subsectionCode: 'D',
   },
   {
     key: 'vocabMatching',
@@ -339,6 +347,7 @@ export interface ChapterExercises {
   comprehension: TrueFalseItem[];
   reponds: OpenQuestionItem[];
   choixMultiple: MultipleChoiceItem[];
+  comprehensionChooseForm?: ChooseFormItem[];
   vocabMatching: VocabPairItem[];
   completez: {
     allowWordReuse?: boolean;
@@ -411,6 +420,7 @@ export interface ChapterResponses {
   reponds?: Record<string, string>;
   repondsFeedback?: Record<string, AiFrenchFeedback>;
   choixMultiple?: Record<string, number | null>;
+  comprehensionChooseForm?: Record<string, string>;
   vocabMatching?: Record<string, string>;
   completez?: Record<string, string>;
   association?: Record<string, string>;

@@ -144,7 +144,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
               value={block.text}
               onChange={(e) => updateBlock(block.id, { ...block, text: e.target.value })}
               placeholder="Write a subheading here (supports **bold**)..."
-              className="w-full px-3 py-2 font-serif text-base font-semibold bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              className="w-full px-3 py-2 font-serif text-base font-semibold text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
             />
           )}
 
@@ -155,7 +155,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
               value={block.text}
               onChange={(e) => updateBlock(block.id, { ...block, text: e.target.value })}
               placeholder="Write your text here. Highlight text and click Bold (B) in the bottom bar—or wrap words in **double asterisks**—to make text bold."
-              className="w-full px-3 py-2 text-sm leading-relaxed bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              className="w-full px-3 py-2 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
             />
           )}
 
@@ -202,7 +202,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                       updateBlock(block.id, { ...block, items: nextItems });
                     }}
                     placeholder={`List item ${iIdx + 1} (supports **bold**)`}
-                    className="flex-1 px-3 py-1.5 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="flex-1 px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                   />
                   <button
                     type="button"
@@ -294,7 +294,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                           updateBlock(block.id, { ...block, headers: nextHeaders });
                         }}
                         placeholder={`Header ${hIdx + 1}`}
-                        className="flex-1 min-w-[120px] px-2.5 py-1.5 text-xs font-semibold bg-zinc-100 border border-zinc-200 rounded"
+                        className="flex-1 min-w-30 px-2.5 py-1.5 text-xs font-semibold text-zinc-900 placeholder:text-zinc-400 bg-zinc-100 border border-zinc-200 rounded"
                       />
                     ))}
                     <span className="w-7 shrink-0" />
@@ -321,7 +321,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                           updateBlock(block.id, { ...block, rows: nextRows });
                         }}
                         placeholder={`Row ${rIdx + 1}, Col ${cIdx + 1}`}
-                        className="flex-1 min-w-[120px] px-2.5 py-1.5 text-xs bg-white border border-zinc-200 rounded"
+                        className="flex-1 min-w-30 px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded"
                       />
                     ))}
                     <button
@@ -366,13 +366,13 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                   updateBlock(block.id, { ...block, caption: e.target.value })
                 }
                 placeholder="Optional caption (e.g. Example of Dual-Reading Format)"
-                className="w-full px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg"
+                className="w-full px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg"
               />
               <div className="flex flex-wrap gap-2">
                 {block.tokens.map((tok, tIdx) => (
                   <div
                     key={tok.id}
-                    className="p-2 bg-white border border-zinc-200 rounded-lg flex flex-col gap-1 min-w-[130px]"
+                    className="p-2 bg-white border border-zinc-200 rounded-lg flex flex-col gap-1 min-w-30"
                   >
                     <input
                       type="text"
@@ -386,7 +386,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                         })
                       }
                       placeholder="English above"
-                      className="px-2 py-1 text-xs font-medium text-blue-800 border border-zinc-200 rounded"
+                      className="px-2 py-1 text-xs font-medium text-blue-800 placeholder:text-zinc-400 border border-zinc-200 rounded"
                     />
                     <div className="flex items-center gap-1">
                       <input
@@ -401,7 +401,7 @@ export const ContentBlocksEditor: React.FC<ContentBlocksEditorProps> = ({
                           })
                         }
                         placeholder="French below"
-                        className="flex-1 min-w-0 px-2 py-1 font-serif text-sm border border-zinc-200 rounded"
+                        className="flex-1 min-w-0 px-2 py-1 font-serif text-sm text-zinc-900 placeholder:text-zinc-400 border border-zinc-200 rounded"
                       />
                       <button
                         type="button"

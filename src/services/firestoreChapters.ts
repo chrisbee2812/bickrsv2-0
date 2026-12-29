@@ -168,6 +168,20 @@ function normalizeIntroSections(sections: BookIntroSection[] | undefined): BookI
 function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
   return {
     ...exercises,
+    comprehensionChooseForm: Array.isArray(exercises.comprehensionChooseForm)
+      ? exercises.comprehensionChooseForm.map((item) => ({
+          id: item.id,
+          sentenceWithBlank: String(item.sentenceWithBlank ?? ''),
+          options:
+            Array.isArray(item.options) && item.options.length >= 2
+              ? [String(item.options[0] ?? ''), String(item.options[1] ?? '')]
+              : Array.isArray(item.options) && item.options.length === 1
+                ? [String(item.options[0] ?? ''), '']
+                : ['', ''],
+          correctOption: String(item.correctOption ?? ''),
+          ...(item.explanation ? { explanation: String(item.explanation) } : {}),
+        }))
+      : [],
     completez: {
       allowWordReuse: Boolean(exercises.completez?.allowWordReuse),
       wordBank: Array.isArray(exercises.completez?.wordBank)

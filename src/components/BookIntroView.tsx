@@ -30,6 +30,7 @@ interface BookIntroViewProps {
   isSaving: boolean;
   onSaveSections: (sections: BookIntroSection[]) => Promise<void>;
   onStartChapterOne?: () => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export const BookIntroView: React.FC<BookIntroViewProps> = ({
@@ -41,6 +42,7 @@ export const BookIntroView: React.FC<BookIntroViewProps> = ({
   isSaving,
   onSaveSections,
   onStartChapterOne,
+  onEditingChange,
 }) => {
   const isAppendix = variant === 'appendix';
   const [editing, setEditing] = useState(false);
@@ -56,6 +58,13 @@ export const BookIntroView: React.FC<BookIntroViewProps> = ({
       setEditing(false);
     }
   }, [sections, canEdit, variant]);
+
+  React.useEffect(() => {
+    onEditingChange?.(Boolean(canEdit && editing));
+    return () => {
+      onEditingChange?.(false);
+    };
+  }, [canEdit, editing, onEditingChange]);
 
   const visibleSections = sections.filter((s) => s.enabled);
 
@@ -267,7 +276,7 @@ export const BookIntroView: React.FC<BookIntroViewProps> = ({
                   className="bg-white border border-zinc-200 rounded-xl p-5 sm:p-6 space-y-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-                    <div className="flex-1 min-w-[240px] space-y-2">
+                    <div className="flex-1 min-w-60 space-y-2">
                       <div className="flex items-center gap-2.5">
                         <span className="text-xs font-mono text-zinc-400 tabular-nums shrink-0">
                           {String(sIdx + 1).padStart(2, '0')}.
@@ -302,7 +311,7 @@ export const BookIntroView: React.FC<BookIntroViewProps> = ({
                             )
                           }
                           placeholder="Optional subheading (leave blank if none needed)..."
-                          className="w-full px-3 py-1.5 text-sm text-zinc-700 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                          className="w-full px-3 py-1.5 text-sm text-zinc-900 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                         />
                       </div>
                     </div>

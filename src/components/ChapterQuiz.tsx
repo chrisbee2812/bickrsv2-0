@@ -677,7 +677,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       }))
                                     }
                                     placeholder="Écrivez votre réponse en français..."
-                                    className="w-full px-3 py-2 text-sm text-zinc-700 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                    className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                                   />
 
                                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -831,6 +831,107 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                               className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
                             >
                               Check Choix multiple
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1D. FORME CORRECTE (Compréhension - Two Options, Optional) */}
+                    {sec.key === 'comprehensionChooseForm' && (
+                      <div className="space-y-4">
+                        {(chapter.exercises.comprehensionChooseForm || []).length === 0 ? (
+                          <p className="text-xs text-zinc-500">
+                            No two-option choice sentences added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {(chapter.exercises.comprehensionChooseForm || []).map((item, i) => {
+                              const parts = splitSentenceBlanks(item.sentenceWithBlank);
+                              const val = responses.comprehensionChooseForm?.[item.id] || '';
+                              const twoOptions = item.options.slice(0, 2).filter((o) => o.trim().length > 0);
+                              const correct =
+                                val.trim().length > 0 &&
+                                normalizeFrenchAnswer(val) ===
+                                  normalizeFrenchAnswer(item.correctOption);
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                >
+                                  <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5 leading-relaxed">
+                                    <span className="font-mono text-xs text-zinc-400 mr-1">
+                                      {i + 1}.
+                                    </span>
+                                    {parts[0] && <span>{parts[0]}</span>}
+                                    <span className="inline-flex items-center gap-1 bg-zinc-100 px-1.5 py-1 rounded-md border border-zinc-200/80">
+                                      <span className="text-zinc-400 text-xs font-medium pl-0.5">(</span>
+                                      {twoOptions.map((opt, optIdx) => (
+                                        <React.Fragment key={`${item.id}_${optIdx}`}>
+                                          {optIdx > 0 && (
+                                            <span className="text-zinc-400 text-xs font-medium">/</span>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setResponses((prev) => ({
+                                                ...prev,
+                                                comprehensionChooseForm: {
+                                                  ...prev.comprehensionChooseForm,
+                                                  [item.id]: opt,
+                                                },
+                                              }))
+                                            }
+                                            className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                                              val === opt
+                                                ? 'bg-blue-700 text-white'
+                                                : 'text-zinc-800 hover:bg-white'
+                                            }`}
+                                          >
+                                            {opt}
+                                          </button>
+                                        </React.Fragment>
+                                      ))}
+                                      <span className="text-zinc-400 text-xs font-medium pr-0.5">)</span>
+                                    </span>
+                                    {parts.length > 1 && <span>{parts.slice(1).join('___')}</span>}
+                                  </div>
+
+                                  {isChecked && (
+                                    <div
+                                      className={`flex items-start gap-1.5 text-xs font-medium ${
+                                        correct ? 'text-emerald-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {correct ? (
+                                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                                      ) : (
+                                        <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                                      )}
+                                      <div>
+                                        <span>
+                                          {correct
+                                            ? 'Correct'
+                                            : `Incorrect — Expected: ${item.correctOption}`}
+                                        </span>
+                                        {item.explanation && (
+                                          <span className="text-zinc-600 font-normal ml-2">
+                                            ({item.explanation})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('comprehensionChooseForm')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Check Choices
                             </button>
                           </>
                         )}
@@ -1390,7 +1491,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                             },
                                           }))
                                         }
-                                        className="w-full text-xs px-2 py-1.5 border border-zinc-200 rounded bg-white"
+                                        className="w-full text-xs text-zinc-900 px-2 py-1.5 border border-zinc-200 rounded bg-white"
                                       >
                                         <option value="">Choisir une description...</option>
                                         {shuffledAssocDescriptions.map((desc) => (
@@ -1838,7 +1939,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                         }))
                                       }
                                       placeholder="Écrivez votre réponse..."
-                                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                      className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                                     />
                                     {isChecked && (
                                       <div
@@ -1911,7 +2012,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                               }))
                                             }
                                             placeholder="..."
-                                            className="w-36 px-2.5 py-1 text-xs font-medium border border-blue-300 rounded bg-blue-50/20 focus:outline-none focus:border-blue-600"
+                                            className="w-36 px-2.5 py-1 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 border border-blue-300 rounded bg-blue-50/20 focus:outline-none focus:border-blue-600"
                                           />
                                         </React.Fragment>
                                       );
@@ -1997,7 +2098,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       }))
                                     }
                                     placeholder="Écrivez la phrase transformée..."
-                                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                    className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                                   />
                                   {isChecked && (
                                     <div
@@ -2184,7 +2285,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       }))
                                     }
                                     placeholder="Rédigez votre texte en français ici..."
-                                    className="w-full px-3.5 py-2.5 text-sm text-zinc-700 leading-relaxed border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                    className="w-full px-3.5 py-2.5 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                                   />
 
                                   <div className="flex flex-wrap items-center gap-2">

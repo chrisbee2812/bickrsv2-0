@@ -68,6 +68,7 @@ export function buildSampleA1Chapter(ownerId: string): Chapter {
       comprehension: true,
       reponds: true,
       choixMultiple: true,
+      comprehensionChooseForm: false,
       vocabMatching: true,
       completez: true,
       association: true,
@@ -133,6 +134,7 @@ export function buildSampleA1Chapter(ownerId: string): Chapter {
           correctIndex: 2,
         },
       ],
+      comprehensionChooseForm: [],
       vocabMatching: [
         { id: 'vm_1', french: 'la rivière', english: 'the river' },
         { id: 'vm_2', french: 'le serveur', english: 'the waiter' },

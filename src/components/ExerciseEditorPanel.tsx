@@ -46,6 +46,8 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
         return exercises.reponds.length;
       case 'choixMultiple':
         return exercises.choixMultiple.length;
+      case 'comprehensionChooseForm':
+        return exercises.comprehensionChooseForm?.length || 0;
       case 'vocabMatching':
         return exercises.vocabMatching.length;
       case 'completez':
@@ -221,7 +223,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="French statement from the chapter..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs font-medium text-zinc-600">Correct Answer:</span>
@@ -274,7 +276,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Optional explanation shown after checking..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -329,7 +331,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Question in French..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <textarea
                   rows={2}
@@ -343,7 +345,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Model answer in French..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -397,7 +399,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Multiple choice question in French..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <div className="space-y-2">
                   {[0, 1, 2].map((optIdx) => {
@@ -439,7 +441,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                             });
                           }}
                           placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
-                          className="flex-1 px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                          className="flex-1 px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                         />
                       </div>
                     );
@@ -466,6 +468,145 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
           </div>
         )}
 
+        {/* 3B. COMPREHENSION CHOOSE THE CORRECT FORM (2 OPTIONS, OPTIONAL) */}
+        {activeKey === 'comprehensionChooseForm' && (
+          <div className="space-y-4">
+            <p className="text-xs text-zinc-500">
+              Enter a sentence with <span className="font-mono">___</span> where the two word options belong (e.g. <span className="font-mono">Lucas est ___.</span>), enter both words below, and mark the correct one.
+            </p>
+            {(exercises.comprehensionChooseForm || []).map((item, idx) => {
+              const opt0 = item.options[0] ?? '';
+              const opt1 = item.options[1] ?? '';
+              const isOpt0Correct = item.correctOption === opt0 && opt0.length > 0;
+              const isOpt1Correct = item.correctOption === opt1 && opt1.length > 0 && !isOpt0Correct;
+              const previewParts = splitSentenceBlanks(item.sentenceWithBlank || '___');
+
+              const updateItem = (nextPatch: Partial<typeof item>) => {
+                onChangeExercises({
+                  ...exercises,
+                  comprehensionChooseForm: (exercises.comprehensionChooseForm || []).map((x) =>
+                    x.id === item.id ? { ...x, ...nextPatch } : x,
+                  ),
+                });
+              };
+
+              return (
+                <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-3 bg-white">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono text-zinc-500">
+                      Sentence {idx + 1} (use ___ for the choice)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeExercises({
+                          ...exercises,
+                          comprehensionChooseForm: (
+                            exercises.comprehensionChooseForm || []
+                          ).filter((x) => x.id !== item.id),
+                        })
+                      }
+                      className="text-zinc-400 hover:text-red-600 p-1"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={item.sentenceWithBlank}
+                    onChange={(e) => updateItem({ sentenceWithBlank: e.target.value })}
+                    placeholder="e.g. Lucas est ___."
+                    className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[0, 1].map((optIdx) => {
+                      const val = item.options[optIdx] ?? '';
+                      const isCorrect = optIdx === 0 ? isOpt0Correct : isOpt1Correct;
+                      return (
+                        <div key={optIdx} className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={val}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              const nextOptions = [item.options[0] ?? '', item.options[1] ?? ''];
+                              const prevVal = nextOptions[optIdx];
+                              nextOptions[optIdx] = nextVal;
+                              const shouldUpdateCorrect =
+                                item.correctOption === prevVal ||
+                                (!item.correctOption && optIdx === 0);
+                              updateItem({
+                                options: nextOptions,
+                                ...(shouldUpdateCorrect ? { correctOption: nextVal } : {}),
+                              });
+                            }}
+                            placeholder={optIdx === 0 ? 'Option 1 (e.g. nouveau)' : 'Option 2 (e.g. nouvelle)'}
+                            className="flex-1 min-w-0 px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={!val.trim()}
+                            onClick={() => updateItem({ correctOption: val })}
+                            className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 ${
+                              isCorrect
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                            }`}
+                          >
+                            {isCorrect ? 'Correct' : 'Set Correct'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {(item.sentenceWithBlank.trim() || opt0.trim() || opt1.trim()) && (
+                    <div className="px-3 py-2 bg-zinc-50 border border-zinc-200/70 rounded-lg text-xs text-zinc-600">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400 mr-2">Preview:</span>
+                      <span className="text-zinc-900 font-medium">
+                        {previewParts[0]}({opt0.trim() || 'option 1'} / {opt1.trim() || 'option 2'})
+                        {previewParts.slice(1).join('___')}
+                      </span>
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    value={item.explanation || ''}
+                    onChange={(e) => updateItem({ explanation: e.target.value })}
+                    placeholder="Optional explanation shown after checking..."
+                    className="w-full px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                onChangeExercises({
+                  ...exercises,
+                  comprehensionChooseForm: [
+                    ...(exercises.comprehensionChooseForm || []),
+                    {
+                      id: uid('ccf'),
+                      sentenceWithBlank: '',
+                      options: ['', ''],
+                      correctOption: '',
+                      explanation: '',
+                    },
+                  ],
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Add Two-Option Sentence
+            </button>
+          </div>
+        )}
+
         {/* 4. VOCAB MATCHING */}
         {activeKey === 'vocabMatching' && (
           <div className="space-y-3">
@@ -484,7 +625,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder={`French word ${idx + 1}`}
-                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                 </div>
                 <div className="sm:col-span-5">
@@ -500,7 +641,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder={`English translation ${idx + 1}`}
-                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                 </div>
                 <div className="sm:col-span-1 flex justify-end">
@@ -630,7 +771,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                 </div>
 
                 {/* Live Bank Chips */}
-                <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2.5 bg-white border border-zinc-200 rounded-lg">
+                <div className="flex flex-wrap gap-1.5 min-h-8 p-2.5 bg-white border border-zinc-200 rounded-lg">
                   {exercises.completez.wordBank.length === 0 ? (
                     <span className="text-xs text-zinc-400 italic">
                       Fill in any &ldquo;Correct Word / Phrase&rdquo; box below to populate the word bank...
@@ -693,7 +834,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       }
                     }}
                     placeholder="Optional extra decoy word(s), comma-separated..."
-                    className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="flex-1 min-w-50 px-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400"
                   />
                   <button
                     type="button"
@@ -812,7 +953,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           updateCompletezItems(nextItems);
                         }}
                         placeholder="e.g. Le café est près de la ___ et le ___ brille."
-                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
 
                       {detectedRawBlanks > 0 && (
@@ -864,7 +1005,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                                   ? `Correct word for Blank ${bIdx + 1}`
                                   : 'Correct word/phrase (auto-adds to bank)'
                               }
-                              className="w-full px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                              className="w-full px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                             />
                           </div>
                         ))}
@@ -925,7 +1066,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="French word..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <input
                   type="text"
@@ -939,7 +1080,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Description in French..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -985,7 +1126,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                   })
                 }
                 placeholder="e.g. Noms, Verbes, Adjectifs"
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
               />
             </div>
 
@@ -1008,7 +1149,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         })
                       }
                       placeholder="Word to sort..."
-                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                     />
                   </div>
                   <div className="sm:col-span-5">
@@ -1025,7 +1166,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           },
                         })
                       }
-                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
                     >
                       <option value="">Select category...</option>
                       {exercises.categories.categoryNames.map((cat) => (
@@ -1114,7 +1255,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="French phrase from chapter..."
-                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                   <input
                     type="text"
@@ -1128,7 +1269,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="English translation..."
-                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                 </div>
                 <input
@@ -1143,7 +1284,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Explanation & context (supports **bold**)..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -1202,7 +1343,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="Topic title (e.g. Present tense of avoir, or Polite conditional)"
-                    className="w-full px-3 py-2 text-sm font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
 
                   <div className="space-y-2">
@@ -1277,7 +1418,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                             })
                           }
                           placeholder="French example..."
-                          className="sm:col-span-5 px-3 py-1.5 text-xs border border-zinc-200 rounded"
+                          className="sm:col-span-5 px-3 py-1.5 text-xs border border-zinc-200 rounded text-zinc-900 placeholder:text-zinc-400 bg-white"
                         />
                         <input
                           type="text"
@@ -1300,7 +1441,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                             })
                           }
                           placeholder="English translation..."
-                          className="sm:col-span-5 px-3 py-1.5 text-xs border border-zinc-200 rounded"
+                          className="sm:col-span-5 px-3 py-1.5 text-xs border border-zinc-200 rounded text-zinc-900 placeholder:text-zinc-400 bg-white"
                         />
                         <button
                           type="button"
@@ -1396,7 +1537,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           });
                         }}
                         aria-label={`Practice style for item ${idx + 1}`}
-                        className="px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded-md bg-zinc-50 text-zinc-700 focus:outline-none focus:border-blue-600"
+                        className="px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded-md bg-zinc-50 focus:outline-none focus:border-blue-600 text-zinc-900"
                       >
                         <option value="fillBlank">Fill in the blank (___)</option>
                         <option value="multipleChoice">Choose from options</option>
@@ -1452,7 +1593,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         ? 'Prompt or sentence to rewrite...'
                         : 'e.g. Camille ___ dans le café. (use ___ for blanks)'
                     }
-                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
 
                   {style === 'fillBlank' ? (
@@ -1484,7 +1625,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                               ? `Correct word for Blank ${bIdx + 1}`
                               : 'Correct word (e.g. entre)'
                           }
-                          className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                          className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                         />
                       ))}
                       <input
@@ -1499,7 +1640,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Optional verb/hint (e.g. entrer — présent)"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                     </div>
                   ) : style === 'multipleChoice' ? (
@@ -1520,7 +1661,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           });
                         }}
                         placeholder="Options (comma-separated)"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                       <input
                         type="text"
@@ -1534,7 +1675,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Correct option"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                       <input
                         type="text"
@@ -1548,7 +1689,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Optional grammar hint"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                     </div>
                   ) : (
@@ -1565,7 +1706,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Expected rewritten sentence..."
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                       <input
                         type="text"
@@ -1579,7 +1720,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Optional instruction / tense hint"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                       />
                     </div>
                   )}
@@ -1644,7 +1785,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Instruction (e.g. Passez au passé composé)"
-                  className="w-full px-3 py-1.5 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-xs font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <input
                   type="text"
@@ -1658,7 +1799,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Original sentence..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <input
                   type="text"
@@ -1672,7 +1813,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Expected transformed sentence..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -1729,7 +1870,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="e.g. Ce café est ___ que l'autre."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
@@ -1748,7 +1889,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       });
                     }}
                     placeholder="Choices (comma-separated, e.g. meilleur, mieux)"
-                    className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                   <input
                     type="text"
@@ -1762,7 +1903,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="Correct option (e.g. meilleur)"
-                    className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                 </div>
                 <input
@@ -1777,7 +1918,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Optional grammar explanation..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -1841,7 +1982,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Writing prompt in French or English..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                   <input
@@ -1856,7 +1997,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="Guidance / grammar focus (also guides the AI checker)..."
-                    className="sm:col-span-6 px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="sm:col-span-6 px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                   />
                   <div className="sm:col-span-3 flex items-center gap-1.5">
                     <span className="text-[11px] text-zinc-500 shrink-0">Min</span>
@@ -1875,7 +2016,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           ),
                         })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                     />
                   </div>
                   <div className="sm:col-span-3 flex items-center gap-1.5">
@@ -1899,7 +2040,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         })
                       }
                       placeholder="30"
-                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                     />
                   </div>
                 </div>
@@ -1915,7 +2056,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Optional example / model response..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
                 />
               </div>
             ))}
@@ -1958,7 +2099,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                   })
                 }
                 placeholder="e.g. Note culturelle — Les cafés lyonnais"
-                className="w-full px-3 py-2 text-sm font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-medium border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
               />
             </div>
 

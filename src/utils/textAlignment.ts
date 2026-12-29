@@ -21,6 +21,7 @@ export function createDefaultEnabledSections(): EnabledSectionsMap {
     comprehension: true,
     reponds: true,
     choixMultiple: true,
+    comprehensionChooseForm: false,
     vocabMatching: true,
     completez: true,
     association: false,
@@ -40,6 +41,7 @@ export function createEmptyExercises(): ChapterExercises {
     comprehension: [],
     reponds: [],
     choixMultiple: [],
+    comprehensionChooseForm: [],
     vocabMatching: [],
     completez: {
       allowWordReuse: false,

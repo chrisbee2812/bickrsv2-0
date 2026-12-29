@@ -31,6 +31,7 @@ interface SiteInfoViewProps {
     sections: BookIntroSection[];
   }) => Promise<void>;
   onExploreBooks: () => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
@@ -41,6 +42,7 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
   isSaving,
   onSavePage,
   onExploreBooks,
+  onEditingChange,
 }) => {
   const resolvedTitle = page?.title?.trim() || copy.info.defaultTitle;
   const resolvedSubtitle = page?.subtitle?.trim() || copy.info.defaultSubtitle;
@@ -70,6 +72,13 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
       setEditing(false);
     }
   }, [page, locale, canEdit, copy.info.defaultTitle, copy.info.defaultSubtitle]);
+
+  useEffect(() => {
+    onEditingChange?.(Boolean(canEdit && editing));
+    return () => {
+      onEditingChange?.(false);
+    };
+  }, [canEdit, editing, onEditingChange]);
 
   const visibleSections = effectiveSections.filter((s) => s.enabled);
 
@@ -217,7 +226,7 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
                 maxLength={200}
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
               />
             </div>
             <div>
@@ -229,7 +238,7 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
                 maxLength={300}
                 value={subtitleDraft}
                 onChange={(e) => setSubtitleDraft(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
               />
             </div>
           </div>
@@ -336,7 +345,7 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
                           ),
                         )
                       }
-                      className="w-full px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      className="w-full px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                     />
                   </div>
                   <div>
@@ -354,7 +363,7 @@ export const SiteInfoView: React.FC<SiteInfoViewProps> = ({
                           ),
                         )
                       }
-                      className="w-full px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      className="w-full px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
                     />
                   </div>
                 </div>

@@ -78,6 +78,9 @@ function WorkbookShell() {
 
   const [siteInfoPages, setSiteInfoPages] = useState<Record<string, SiteInfoPage>>({});
   const [savingSiteInfo, setSavingSiteInfo] = useState(false);
+  const [isEditingBookIntro, setIsEditingBookIntro] = useState(false);
+  const [isEditingBookAppendix, setIsEditingBookAppendix] = useState(false);
+  const [isEditingSiteInfo, setIsEditingSiteInfo] = useState(false);
 
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -662,6 +665,7 @@ function WorkbookShell() {
             isSaving={savingSiteInfo}
             onSavePage={handleSaveSiteInfo}
             onExploreBooks={() => handleOpenCourse(selectedCourseId)}
+            onEditingChange={setIsEditingSiteInfo}
           />
         ) : !authReady || loadingChapters ? (
           <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-sm text-zinc-500">
@@ -809,6 +813,7 @@ function WorkbookShell() {
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookIntroSections}
+                  onEditingChange={setIsEditingBookIntro}
                   onStartChapterOne={
                     chaptersInSelectedPart.length > 0
                       ? () => {
@@ -832,6 +837,7 @@ function WorkbookShell() {
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookAppendixSections}
+                  onEditingChange={setIsEditingBookAppendix}
                   onStartChapterOne={
                     chaptersInSelectedPart.length > 0
                       ? () => {
@@ -1139,7 +1145,13 @@ function WorkbookShell() {
         )}
       </main>
 
-      {(mode === 'quiz' || mode === 'editor') && <FrenchAccentBar />}
+      {(mode === 'quiz' ||
+        mode === 'editor' ||
+        (isAuthor &&
+          ((mode === 'intro' && isEditingBookIntro) ||
+            (mode === 'appendix' && isEditingBookAppendix) ||
+            (mode === 'info' && isEditingSiteInfo) ||
+            (mode === 'library' && editingBookTitle)))) && <FrenchAccentBar />}
     </div>
   );
 }
