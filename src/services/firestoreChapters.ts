@@ -24,8 +24,10 @@ import {
   type ChapterExercises,
   type ChapterProgress,
   type ContentBlock,
+  type CustomQuizBlock,
   type ExerciseSectionKey,
   type QuizGroup,
+  type SectionTitleOverride,
   type SiteInfoPage,
   type TableRow,
 } from '../types';
@@ -266,6 +268,54 @@ function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
               .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
               .map(([k, val]) => [k, String(val).slice(0, 4000)]),
           ) as Partial<Record<ExerciseSectionKey, string>>,
+        }
+      : {}),
+    ...(exercises.sectionTitles && typeof exercises.sectionTitles === 'object'
+      ? {
+          sectionTitles: Object.fromEntries(
+            Object.entries(exercises.sectionTitles)
+              .filter(([, val]) => val && typeof val === 'object')
+              .map(([k, val]) => {
+                const entry = val as SectionTitleOverride;
+                const cleaned: SectionTitleOverride = {};
+                if (typeof entry.frenchTitle === 'string' && entry.frenchTitle.trim()) {
+                  cleaned.frenchTitle = entry.frenchTitle.trim().slice(0, 200);
+                }
+                if (typeof entry.englishSubtitle === 'string' && entry.englishSubtitle.trim()) {
+                  cleaned.englishSubtitle = entry.englishSubtitle.trim().slice(0, 300);
+                }
+                return [k, cleaned];
+              })
+              .filter(([, val]) => Object.keys(val as object).length > 0),
+          ) as Partial<Record<ExerciseSectionKey, SectionTitleOverride>>,
+        }
+      : {}),
+    ...(Array.isArray(exercises.customBlocks)
+      ? {
+          customBlocks: exercises.customBlocks
+            .filter(
+              (b): b is CustomQuizBlock =>
+                Boolean(b && typeof b === 'object' && typeof b.id === 'string' && typeof b.type === 'string'),
+            )
+            .slice(0, 40)
+            .map((b) => ({
+              id: b.id,
+              category: (QUIZ_GROUPS as readonly string[]).includes(b.category)
+                ? b.category
+                : 'Compréhension de lecture',
+              type: b.type,
+              enabled: Boolean(b.enabled),
+              ...(typeof b.frenchTitle === 'string' && b.frenchTitle.trim()
+                ? { frenchTitle: b.frenchTitle.slice(0, 200) }
+                : {}),
+              ...(typeof b.englishSubtitle === 'string' && b.englishSubtitle.trim()
+                ? { englishSubtitle: b.englishSubtitle.slice(0, 300) }
+                : {}),
+              ...(typeof b.introText === 'string' && b.introText.trim()
+                ? { introText: b.introText.slice(0, 4000) }
+                : {}),
+              data: b.data ?? [],
+            })),
         }
       : {}),
   };

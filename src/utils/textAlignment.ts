@@ -397,6 +397,41 @@ export interface DynamicSectionGroup {
  * in canonical category order and assigns clean alphabetical subsection codes (A, B, C...)
  * whenever a category holds multiple sections.
  */
+export function createDefaultQuizBlockData(type: ExerciseSectionKey): unknown {
+  switch (type) {
+    case 'comprehension':
+    case 'reponds':
+    case 'choixMultiple':
+    case 'comprehensionChooseForm':
+    case 'vocabMatching':
+    case 'association':
+    case 'usefulExpressions':
+    case 'grammarLesson':
+    case 'grammarExercises':
+    case 'transformation':
+    case 'chooseForm':
+    case 'written':
+      return [];
+    case 'completez':
+      return { allowWordReuse: false, wordBank: [], items: [] };
+    case 'categories':
+      return { categoryNames: ['Noms', 'Verbes', 'Adjectifs'], items: [] };
+    case 'afterArticle':
+      return { title: '', blocks: [] };
+  }
+}
+
+export function resolveSectionTitles(
+  sec: SectionMetadata,
+  overrides?: Partial<Record<ExerciseSectionKey, { frenchTitle?: string; englishSubtitle?: string }>>,
+): { frenchTitle: string; englishSubtitle: string } {
+  const custom = overrides?.[sec.key];
+  return {
+    frenchTitle: custom?.frenchTitle?.trim() || sec.frenchTitle,
+    englishSubtitle: custom?.englishSubtitle?.trim() || sec.englishSubtitle,
+  };
+}
+
 export function groupExerciseSections(
   sections: SectionMetadata[],
   placements?: Partial<Record<ExerciseSectionKey, QuizGroup>>,

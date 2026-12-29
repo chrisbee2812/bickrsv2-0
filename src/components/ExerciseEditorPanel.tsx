@@ -4,6 +4,7 @@ import {
   EXERCISE_SECTIONS,
   QUIZ_GROUPS,
   type ChapterExercises,
+  type CustomQuizBlock,
   type EnabledSectionsMap,
   type ExerciseSectionKey,
   type GrammarPracticeStyle,
@@ -11,11 +12,12 @@ import {
 } from '../types';
 import {
   collectCompletezAnswerWords,
+  createDefaultQuizBlockData,
   getBlankCount,
   getExpectedBlankAnswers,
   getGrammarTopicBlocks,
-  groupExerciseSections,
   resolveSectionGroup,
+  resolveSectionTitles,
   splitSentenceBlanks,
   syncCompletezWordBank,
   uid,
@@ -29,94 +31,320 @@ interface ExerciseEditorPanelProps {
   onChangeExercises: (next: ChapterExercises) => void;
 }
 
+type SelectedTarget =
+  | { kind: 'builtin'; key: ExerciseSectionKey }
+  | { kind: 'custom'; id: string };
+
+function getQuizTypePickerLabel(key: ExerciseSectionKey, fallbackTitle: string): string {
+  switch (key) {
+    case 'comprehensionChooseForm':
+      return 'Forme correcte (2 options)';
+    case 'chooseForm':
+      return 'Forme correcte (multi-option)';
+    default:
+      return fallbackTitle;
+  }
+}
+
+function getCountFromData(key: ExerciseSectionKey, data: unknown): number {
+  if (!data) return 0;
+  switch (key) {
+    case 'completez':
+      return Array.isArray((data as ChapterExercises['completez']).items)
+        ? (data as ChapterExercises['completez']).items.length
+        : 0;
+    case 'categories':
+      return Array.isArray((data as ChapterExercises['categories']).items)
+        ? (data as ChapterExercises['categories']).items.length
+        : 0;
+    case 'afterArticle':
+      return Array.isArray((data as ChapterExercises['afterArticle'])?.blocks)
+        ? (data as ChapterExercises['afterArticle'])!.blocks.length
+        : 0;
+    default:
+      return Array.isArray(data) ? data.length : 0;
+  }
+}
+
 export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
   enabledSections,
-  exercises,
+  exercises: rawExercises,
   onToggleSection,
-  onChangeExercises,
+  onChangeExercises: onChangeRawExercises,
 }) => {
-  const [activeKey, setActiveKey] = useState<ExerciseSectionKey>('comprehension');
+  const [selectedTarget, setSelectedTarget] = useState<SelectedTarget>({
+    kind: 'builtin',
+    key: 'comprehension',
+  });
+  const [addingToGroup, setAddingToGroup] = useState<QuizGroup | null>(null);
   const [extraBankDraft, setExtraBankDraft] = useState('');
   const completezInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
+  const customBlocks = rawExercises.customBlocks || [];
+
+  // Resolve active custom block if selected (fall back to built-in comprehension if deleted)
+  const activeCustomBlock =
+    selectedTarget.kind === 'custom'
+      ? customBlocks.find((b) => b.id === selectedTarget.id) || null
+      : null;
+
+  const activeKey: ExerciseSectionKey = activeCustomBlock
+    ? activeCustomBlock.type
+    : selectedTarget.kind === 'builtin'
+      ? selectedTarget.key
+      : 'comprehension';
+
   const activeBaseMeta = EXERCISE_SECTIONS.find((s) => s.key === activeKey)!;
-  const groupedAllSections = groupExerciseSections(
-    EXERCISE_SECTIONS,
-    exercises.sectionPlacements,
-  );
-  const activeGroupName = resolveSectionGroup(
-    activeBaseMeta,
-    exercises.sectionPlacements,
-  );
-  const activeMeta =
-    groupedAllSections
-      .flatMap((g) => g.sections)
-      .find((s) => s.key === activeKey) || activeBaseMeta;
-  const isCustomPlacement = activeGroupName !== activeBaseMeta.group;
-  const isEnabled = enabledSections[activeKey];
-  const activeSectionIntro = exercises.sectionIntros?.[activeKey] || '';
+
+  // Virtual exercises adapter so ALL 15 existing editor panels work identically for custom blocks
+  const exercises: ChapterExercises = activeCustomBlock
+    ? ({
+        ...rawExercises,
+        [activeCustomBlock.type]:
+          activeCustomBlock.data ?? createDefaultQuizBlockData(activeCustomBlock.type),
+      } as ChapterExercises)
+    : rawExercises;
+
+  const onChangeExercises = (next: ChapterExercises) => {
+    if (activeCustomBlock) {
+      const updatedData = next[activeCustomBlock.type];
+      onChangeRawExercises({
+        ...rawExercises,
+        customBlocks: customBlocks.map((b) =>
+          b.id === activeCustomBlock.id ? { ...b, data: updatedData } : b,
+        ),
+      });
+    } else {
+      onChangeRawExercises(next);
+    }
+  };
+
+  // Build unified sidebar entries per category (both built-in and custom blocks)
+  const sidebarGroups = QUIZ_GROUPS.map((groupName) => {
+    const builtinEntries = EXERCISE_SECTIONS.filter(
+      (sec) => resolveSectionGroup(sec, rawExercises.sectionPlacements) === groupName,
+    ).map((sec) => {
+      const titles = resolveSectionTitles(sec, rawExercises.sectionTitles);
+      return {
+        kind: 'builtin' as const,
+        id: sec.key,
+        type: sec.key,
+        frenchTitle: titles.frenchTitle,
+        englishSubtitle: titles.englishSubtitle,
+        enabled: enabledSections[sec.key],
+        count: getCountFromData(sec.key, rawExercises[sec.key]),
+      };
+    });
+
+    const customEntries = customBlocks
+      .filter((b) => b.category === groupName)
+      .map((b) => {
+        const meta = EXERCISE_SECTIONS.find((s) => s.key === b.type)!;
+        return {
+          kind: 'custom' as const,
+          id: b.id,
+          type: b.type,
+          frenchTitle: b.frenchTitle?.trim() || meta.frenchTitle,
+          englishSubtitle: b.englishSubtitle?.trim() || meta.englishSubtitle,
+          enabled: b.enabled,
+          count: getCountFromData(b.type, b.data),
+        };
+      });
+
+    const combined = [...builtinEntries, ...customEntries].map((entry, idx, arr) => ({
+      ...entry,
+      subsectionCode:
+        arr.length > 1 ? String.fromCharCode(65 + Math.min(25, idx)) : undefined,
+    }));
+
+    return { groupName, entries: combined };
+  });
+
+  const activeGroupName: QuizGroup = activeCustomBlock
+    ? activeCustomBlock.category
+    : resolveSectionGroup(activeBaseMeta, rawExercises.sectionPlacements);
+
+  const activeSidebarEntry = sidebarGroups
+    .flatMap((g) => g.entries)
+    .find((e) =>
+      activeCustomBlock
+        ? e.kind === 'custom' && e.id === activeCustomBlock.id
+        : e.kind === 'builtin' && e.id === activeKey,
+    );
+
+  const activeTitles = activeCustomBlock
+    ? {
+        frenchTitle: activeCustomBlock.frenchTitle ?? activeBaseMeta.frenchTitle,
+        englishSubtitle:
+          activeCustomBlock.englishSubtitle ?? activeBaseMeta.englishSubtitle,
+      }
+    : {
+        frenchTitle:
+          rawExercises.sectionTitles?.[activeKey]?.frenchTitle ??
+          activeBaseMeta.frenchTitle,
+        englishSubtitle:
+          rawExercises.sectionTitles?.[activeKey]?.englishSubtitle ??
+          activeBaseMeta.englishSubtitle,
+      };
+
+  const isTitleOverridden = activeCustomBlock
+    ? Boolean(
+        (activeCustomBlock.frenchTitle &&
+          activeCustomBlock.frenchTitle.trim() !== activeBaseMeta.frenchTitle) ||
+          (activeCustomBlock.englishSubtitle &&
+            activeCustomBlock.englishSubtitle.trim() !== activeBaseMeta.englishSubtitle),
+      )
+    : Boolean(rawExercises.sectionTitles?.[activeKey]);
+
+  const isCustomPlacement = activeCustomBlock
+    ? activeCustomBlock.category !== activeBaseMeta.group
+    : activeGroupName !== activeBaseMeta.group;
+
+  const isEnabled = activeCustomBlock
+    ? activeCustomBlock.enabled
+    : enabledSections[activeKey];
+
+  const activeSectionIntro = activeCustomBlock
+    ? activeCustomBlock.introText || ''
+    : rawExercises.sectionIntros?.[activeKey] || '';
+
+  const totalSectionCount =
+    EXERCISE_SECTIONS.length + customBlocks.length;
+
+  const handleAddCustomBlock = (group: QuizGroup, type: ExerciseSectionKey) => {
+    const meta = EXERCISE_SECTIONS.find((s) => s.key === type)!;
+    const newBlock: CustomQuizBlock = {
+      id: uid('cb'),
+      category: group,
+      type,
+      enabled: true,
+      frenchTitle: meta.frenchTitle,
+      englishSubtitle: meta.englishSubtitle,
+      data: createDefaultQuizBlockData(type),
+    };
+    onChangeRawExercises({
+      ...rawExercises,
+      customBlocks: [...customBlocks, newBlock],
+    });
+    setSelectedTarget({ kind: 'custom', id: newBlock.id });
+    setAddingToGroup(null);
+  };
+
+  const handleToggleCustomBlock = (id: string) => {
+    onChangeRawExercises({
+      ...rawExercises,
+      customBlocks: customBlocks.map((b) =>
+        b.id === id ? { ...b, enabled: !b.enabled } : b,
+      ),
+    });
+  };
+
+  const handleDeleteCustomBlock = (id: string) => {
+    onChangeRawExercises({
+      ...rawExercises,
+      customBlocks: customBlocks.filter((b) => b.id !== id),
+    });
+    if (selectedTarget.kind === 'custom' && selectedTarget.id === id) {
+      setSelectedTarget({ kind: 'builtin', key: 'comprehension' });
+    }
+  };
 
   const handleChangePlacement = (nextGroup: QuizGroup) => {
-    const nextPlacements = { ...(exercises.sectionPlacements || {}) };
+    if (activeCustomBlock) {
+      onChangeRawExercises({
+        ...rawExercises,
+        customBlocks: customBlocks.map((b) =>
+          b.id === activeCustomBlock.id ? { ...b, category: nextGroup } : b,
+        ),
+      });
+      return;
+    }
+    const nextPlacements = { ...(rawExercises.sectionPlacements || {}) };
     if (nextGroup === activeBaseMeta.group) {
       delete nextPlacements[activeKey];
     } else {
       nextPlacements[activeKey] = nextGroup;
     }
-    onChangeExercises({
-      ...exercises,
+    onChangeRawExercises({
+      ...rawExercises,
       sectionPlacements:
         Object.keys(nextPlacements).length > 0 ? nextPlacements : undefined,
     });
   };
 
+  const handleChangeHeading = (field: 'frenchTitle' | 'englishSubtitle', value: string) => {
+    if (activeCustomBlock) {
+      onChangeRawExercises({
+        ...rawExercises,
+        customBlocks: customBlocks.map((b) =>
+          b.id === activeCustomBlock.id ? { ...b, [field]: value } : b,
+        ),
+      });
+      return;
+    }
+    const nextTitles = { ...(rawExercises.sectionTitles || {}) };
+    const current = { ...(nextTitles[activeKey] || {}) };
+    if (value.trim() === '' || value === activeBaseMeta[field]) {
+      delete current[field];
+    } else {
+      current[field] = value;
+    }
+    if (Object.keys(current).length === 0) {
+      delete nextTitles[activeKey];
+    } else {
+      nextTitles[activeKey] = current;
+    }
+    onChangeRawExercises({
+      ...rawExercises,
+      sectionTitles: Object.keys(nextTitles).length > 0 ? nextTitles : undefined,
+    });
+  };
+
+  const handleResetHeading = () => {
+    if (activeCustomBlock) {
+      onChangeRawExercises({
+        ...rawExercises,
+        customBlocks: customBlocks.map((b) =>
+          b.id === activeCustomBlock.id
+            ? {
+                ...b,
+                frenchTitle: activeBaseMeta.frenchTitle,
+                englishSubtitle: activeBaseMeta.englishSubtitle,
+              }
+            : b,
+        ),
+      });
+      return;
+    }
+    const nextTitles = { ...(rawExercises.sectionTitles || {}) };
+    delete nextTitles[activeKey];
+    onChangeRawExercises({
+      ...rawExercises,
+      sectionTitles: Object.keys(nextTitles).length > 0 ? nextTitles : undefined,
+    });
+  };
+
   const handleChangeSectionIntro = (value: string) => {
-    const nextIntros = { ...(exercises.sectionIntros || {}) };
+    if (activeCustomBlock) {
+      onChangeRawExercises({
+        ...rawExercises,
+        customBlocks: customBlocks.map((b) =>
+          b.id === activeCustomBlock.id ? { ...b, introText: value } : b,
+        ),
+      });
+      return;
+    }
+    const nextIntros = { ...(rawExercises.sectionIntros || {}) };
     if (value.length === 0) {
       delete nextIntros[activeKey];
     } else {
       nextIntros[activeKey] = value;
     }
-    onChangeExercises({
-      ...exercises,
+    onChangeRawExercises({
+      ...rawExercises,
       sectionIntros:
         Object.keys(nextIntros).length > 0 ? nextIntros : undefined,
     });
-  };
-
-  const getItemCount = (key: ExerciseSectionKey): number => {
-    switch (key) {
-      case 'comprehension':
-        return exercises.comprehension.length;
-      case 'reponds':
-        return exercises.reponds.length;
-      case 'choixMultiple':
-        return exercises.choixMultiple.length;
-      case 'comprehensionChooseForm':
-        return exercises.comprehensionChooseForm?.length || 0;
-      case 'vocabMatching':
-        return exercises.vocabMatching.length;
-      case 'completez':
-        return exercises.completez.items.length;
-      case 'association':
-        return exercises.association.length;
-      case 'categories':
-        return exercises.categories.items.length;
-      case 'usefulExpressions':
-        return exercises.usefulExpressions.length;
-      case 'grammarLesson':
-        return exercises.grammarLesson.length;
-      case 'grammarExercises':
-        return exercises.grammarExercises.length;
-      case 'transformation':
-        return exercises.transformation.length;
-      case 'chooseForm':
-        return exercises.chooseForm.length;
-      case 'written':
-        return exercises.written.length;
-      case 'afterArticle':
-        return exercises.afterArticle?.blocks.length || 0;
-    }
   };
 
   return (
@@ -125,73 +353,159 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
       <aside className="lg:col-span-4 bg-white border border-zinc-200 rounded-xl overflow-hidden">
         <div className="px-4 py-3.5 border-b border-zinc-200 bg-zinc-50/70">
           <h3 className="text-sm font-semibold text-zinc-900">
-            Chapter Sections ({EXERCISE_SECTIONS.length})
+            Chapter Sections ({totalSectionCount})
           </h3>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Toggle which sections appear at the end of this chapter.
+            Toggle sections on/off, or click <span className="font-semibold text-zinc-700">+ Add</span> in any category to add any quiz type.
           </p>
         </div>
 
         <div className="divide-y divide-zinc-100">
-          {groupedAllSections.map((group) => (
+          {sidebarGroups.map((group) => (
             <React.Fragment key={group.groupName}>
-              <div className="px-4 py-2 bg-zinc-50/90 text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500">
-                {group.groupName}
+              <div className="px-4 py-2 bg-zinc-50/90 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500 truncate">
+                  {group.groupName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAddingToGroup((prev) =>
+                      prev === group.groupName ? null : group.groupName,
+                    )
+                  }
+                  className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-semibold text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add
+                </button>
               </div>
-              {group.sections.map((sec) => {
-                const active = activeKey === sec.key;
-                const enabled = enabledSections[sec.key];
-                const count = getItemCount(sec.key);
+
+              {addingToGroup === group.groupName && (
+                <div className="px-3 py-2.5 bg-blue-50/40 border-b border-blue-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-blue-900">
+                      Add quiz type to {group.groupName}:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAddingToGroup(null)}
+                      className="text-zinc-400 hover:text-zinc-700 p-0.5"
+                      aria-label="Close picker"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1 max-h-60 overflow-y-auto pr-1">
+                    {EXERCISE_SECTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => handleAddCustomBlock(group.groupName, opt.key)}
+                        className="text-left px-2.5 py-1.5 text-xs bg-white border border-zinc-200 hover:border-blue-400 hover:bg-blue-50/50 rounded-md transition-colors"
+                      >
+                        <div className="font-semibold text-zinc-900">
+                          {getQuizTypePickerLabel(opt.key, opt.frenchTitle)}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 truncate">
+                          {opt.englishSubtitle}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {group.entries.length === 0 && (
+                <div className="px-4 py-2.5 text-[11px] text-zinc-400 italic">
+                  No sections here yet — click + Add above.
+                </div>
+              )}
+
+              {group.entries.map((entry) => {
+                const active = activeCustomBlock
+                  ? entry.kind === 'custom' && entry.id === activeCustomBlock.id
+                  : entry.kind === 'builtin' && entry.id === activeKey;
 
                 return (
                   <div
-                    key={sec.key}
+                    key={`${entry.kind}_${entry.id}`}
                     className={`flex items-center justify-between gap-2 px-4 py-2.5 transition-colors ${
                       active ? 'bg-blue-50/70' : 'hover:bg-zinc-50'
                     }`}
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveKey(sec.key)}
+                      onClick={() =>
+                        setSelectedTarget(
+                          entry.kind === 'custom'
+                            ? { kind: 'custom', id: entry.id }
+                            : { kind: 'builtin', key: entry.id as ExerciseSectionKey },
+                        )
+                      }
                       className="flex-1 min-w-0 text-left py-0.5"
                     >
                       <div className="flex items-center gap-1.5">
-                        {sec.subsectionCode && (
+                        {entry.subsectionCode && (
                           <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-zinc-100 text-[10px] font-mono font-semibold text-zinc-600 shrink-0">
-                            {sec.subsectionCode}
+                            {entry.subsectionCode}
                           </span>
                         )}
                         <span
                           className={`text-xs font-semibold truncate ${
-                            active ? 'text-blue-800' : enabled ? 'text-zinc-900' : 'text-zinc-400'
+                            active
+                              ? 'text-blue-800'
+                              : entry.enabled
+                                ? 'text-zinc-900'
+                                : 'text-zinc-400'
                           }`}
                         >
-                          {sec.frenchTitle}
+                          {entry.frenchTitle}
                         </span>
                         <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
-                          ({count})
+                          ({entry.count})
                         </span>
                       </div>
                       <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                        {sec.englishSubtitle}
+                        {entry.kind === 'custom' ? 'Added · ' : ''}
+                        {entry.englishSubtitle}
                       </div>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onToggleSection(sec.key)}
-                      aria-label={`${enabled ? 'Exclude' : 'Include'} ${sec.frenchTitle}`}
-                      title={enabled ? 'Included in chapter' : 'Excluded from chapter'}
-                      className={`shrink-0 p-1 rounded transition-colors ${
-                        enabled ? 'text-blue-700 hover:bg-blue-100/60' : 'text-zinc-400 hover:bg-zinc-100'
-                      }`}
-                    >
-                      {enabled ? (
-                        <ToggleRight className="w-6 h-6" />
-                      ) : (
-                        <ToggleLeft className="w-6 h-6" />
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {entry.kind === 'custom' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomBlock(entry.id)}
+                          aria-label={`Remove ${entry.frenchTitle}`}
+                          title="Delete this added quiz block"
+                          className="p-1 text-zinc-400 hover:text-red-600 rounded transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          entry.kind === 'custom'
+                            ? handleToggleCustomBlock(entry.id)
+                            : onToggleSection(entry.id as ExerciseSectionKey)
+                        }
+                        aria-label={`${entry.enabled ? 'Exclude' : 'Include'} ${entry.frenchTitle}`}
+                        title={entry.enabled ? 'Included in chapter' : 'Excluded from chapter'}
+                        className={`shrink-0 p-1 rounded transition-colors ${
+                          entry.enabled
+                            ? 'text-blue-700 hover:bg-blue-100/60'
+                            : 'text-zinc-400 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {entry.enabled ? (
+                          <ToggleRight className="w-6 h-6" />
+                        ) : (
+                          <ToggleLeft className="w-6 h-6" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -205,33 +519,99 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-zinc-200">
           <div>
             <div className="text-xs font-mono text-zinc-500">
-              {activeMeta.group}
-              {activeMeta.subsectionCode ? ` · Section ${activeMeta.subsectionCode}` : ''}
+              {activeGroupName}
+              {activeSidebarEntry?.subsectionCode
+                ? ` · Section ${activeSidebarEntry.subsectionCode}`
+                : ''}
+              {activeCustomBlock
+                ? ` · Added (${getQuizTypePickerLabel(activeBaseMeta.key, activeBaseMeta.frenchTitle)})`
+                : ''}
             </div>
             <h3 className="font-serif text-xl font-semibold text-zinc-900 mt-0.5">
-              {activeMeta.subsectionCode ? `${activeMeta.subsectionCode}. ` : ''}
-              {activeMeta.frenchTitle}
+              {activeSidebarEntry?.subsectionCode
+                ? `${activeSidebarEntry.subsectionCode}. `
+                : ''}
+              {activeTitles.frenchTitle.trim() || activeBaseMeta.frenchTitle}
             </h3>
-            <p className="text-xs text-zinc-500">{activeMeta.englishSubtitle}</p>
+            <p className="text-xs text-zinc-500">
+              {activeTitles.englishSubtitle.trim() || activeBaseMeta.englishSubtitle}
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onToggleSection(activeKey)}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-              isEnabled
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-zinc-100 border-zinc-200 text-zinc-600'
-            }`}
-          >
-            {isEnabled ? <Check className="w-3.5 h-3.5" /> : null}
-            {isEnabled ? 'Included in Chapter' : 'Excluded (Click to Include)'}
-          </button>
+          <div className="flex items-center gap-2">
+            {activeCustomBlock && (
+              <button
+                type="button"
+                onClick={() => handleDeleteCustomBlock(activeCustomBlock.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                activeCustomBlock
+                  ? handleToggleCustomBlock(activeCustomBlock.id)
+                  : onToggleSection(activeKey)
+              }
+              className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                isEnabled
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-zinc-100 border-zinc-200 text-zinc-600'
+              }`}
+            >
+              {isEnabled ? <Check className="w-3.5 h-3.5" /> : null}
+              {isEnabled ? 'Included in Chapter' : 'Excluded (Click to Include)'}
+            </button>
+          </div>
         </div>
 
-        {/* Category Placement & Optional Opening Context */}
+        {/* Section Heading Override, Category Placement & Opening Context */}
         <div className="mb-6 p-4 bg-zinc-50/70 border border-zinc-200 rounded-xl space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-zinc-700">
+                  Section heading (default provided)
+                </label>
+                {isTitleOverridden && (
+                  <button
+                    type="button"
+                    onClick={handleResetHeading}
+                    className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+                  >
+                    Reset default
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={200}
+                value={activeTitles.frenchTitle}
+                onChange={(e) => handleChangeHeading('frenchTitle', e.target.value)}
+                placeholder={activeBaseMeta.frenchTitle}
+                className="w-full px-3 py-1.5 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-zinc-700">
+                Subtitle (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={300}
+                value={activeTitles.englishSubtitle}
+                onChange={(e) => handleChangeHeading('englishSubtitle', e.target.value)}
+                placeholder={activeBaseMeta.englishSubtitle}
+                className="w-full px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <label className="text-xs font-medium text-zinc-700">
               Place under category
             </label>

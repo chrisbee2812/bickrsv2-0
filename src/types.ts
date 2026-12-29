@@ -373,6 +373,24 @@ export interface ChapterExercises {
   afterArticle?: AfterArticleData;
   sectionPlacements?: Partial<Record<ExerciseSectionKey, QuizGroup>>;
   sectionIntros?: Partial<Record<ExerciseSectionKey, string>>;
+  sectionTitles?: Partial<Record<ExerciseSectionKey, SectionTitleOverride>>;
+  customBlocks?: CustomQuizBlock[];
+}
+
+export interface SectionTitleOverride {
+  frenchTitle?: string;
+  englishSubtitle?: string;
+}
+
+export interface CustomQuizBlock {
+  id: string;
+  category: QuizGroup;
+  type: ExerciseSectionKey;
+  enabled: boolean;
+  frenchTitle?: string;
+  englishSubtitle?: string;
+  introText?: string;
+  data: unknown;
 }
 
 export interface Chapter {
@@ -437,6 +455,7 @@ export interface ChapterResponses {
   chooseForm?: Record<string, string>;
   written?: Record<string, string>;
   writtenFeedback?: Record<string, AiFrenchFeedback>;
+  customBlocks?: Record<string, ChapterResponses>;
 }
 
 export interface ChapterProgress {

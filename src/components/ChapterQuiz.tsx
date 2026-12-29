@@ -13,20 +13,24 @@ import {
 } from 'lucide-react';
 import {
   EXERCISE_SECTIONS,
+  QUIZ_GROUPS,
   type AiFrenchFeedback,
   type Chapter,
   type ChapterResponses,
+  type CustomQuizBlock,
   type ExerciseSectionKey,
+  type SectionMetadata,
 } from '../types';
 import {
   countWords,
+  createDefaultQuizBlockData,
   getBlankResponseKey,
   getExpectedBlankAnswers,
   getGrammarTopicBlocks,
-  groupExerciseSections,
   normalizeFrenchAnswer,
+  resolveSectionGroup,
+  resolveSectionTitles,
   splitSentenceBlanks,
-  type DynamicSectionGroup,
 } from '../utils/textAlignment';
 import { checkFrenchWithAi } from '../services/aiChecker';
 import { AiFeedbackCard } from './AiFeedbackCard';
@@ -41,7 +45,13 @@ interface ChapterQuizProps {
     responses: ChapterResponses,
     completedSections: ExerciseSectionKey[],
   ) => Promise<void>;
+  embeddedMode?: boolean;
+  embeddedBlockId?: string;
+  resetSignal?: number;
 }
+
+const EMPTY_RESPONSES: ChapterResponses = {};
+const EMPTY_COMPLETED: ExerciseSectionKey[] = [];
 
 function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
   const arr = [...items];
@@ -57,25 +67,97 @@ function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
   return arr;
 }
 
+type UnifiedQuizEntry =
+  | {
+      kind: 'builtin';
+      id: string;
+      sec: SectionMetadata;
+      frenchTitle: string;
+      englishSubtitle: string;
+      introText: string;
+      subsectionCode?: string;
+    }
+  | {
+      kind: 'custom';
+      id: string;
+      block: CustomQuizBlock;
+      sec: SectionMetadata;
+      frenchTitle: string;
+      englishSubtitle: string;
+      introText: string;
+      subsectionCode?: string;
+    };
+
 export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
   chapter,
   initialResponses,
   initialCompleted,
   onSaveProgress,
+  embeddedMode = false,
+  embeddedBlockId,
+  resetSignal = 0,
 }) => {
+  const [customResetCounts, setCustomResetCounts] = useState<Record<string, number>>({});
+
   const enabledSections = useMemo(
     () => EXERCISE_SECTIONS.filter((sec) => chapter.enabledSections[sec.key]),
     [chapter.enabledSections],
   );
 
-  const groupedSections = useMemo<DynamicSectionGroup[]>(
+  const enabledCustomBlocks = useMemo(
     () =>
-      groupExerciseSections(
-        enabledSections,
-        chapter.exercises.sectionPlacements,
-      ),
-    [enabledSections, chapter.exercises.sectionPlacements],
+      embeddedMode
+        ? []
+        : (chapter.exercises.customBlocks || []).filter((b) => b.enabled),
+    [chapter.exercises.customBlocks, embeddedMode],
   );
+
+  const unifiedGroups = useMemo(() => {
+    return QUIZ_GROUPS.map((groupName) => {
+      const builtins: UnifiedQuizEntry[] = enabledSections
+        .filter((sec) => resolveSectionGroup(sec, chapter.exercises.sectionPlacements) === groupName)
+        .map((sec) => {
+          const titles = resolveSectionTitles(sec, chapter.exercises.sectionTitles);
+          return {
+            kind: 'builtin' as const,
+            id: sec.key,
+            sec: { ...sec, group: groupName },
+            frenchTitle: titles.frenchTitle,
+            englishSubtitle: titles.englishSubtitle,
+            introText: chapter.exercises.sectionIntros?.[sec.key]?.trim() || '',
+          };
+        });
+
+      const customs: UnifiedQuizEntry[] = enabledCustomBlocks
+        .filter((b) => b.category === groupName)
+        .map((b) => {
+          const meta = EXERCISE_SECTIONS.find((s) => s.key === b.type)!;
+          return {
+            kind: 'custom' as const,
+            id: b.id,
+            block: b,
+            sec: { ...meta, group: groupName },
+            frenchTitle: b.frenchTitle?.trim() || meta.frenchTitle,
+            englishSubtitle: b.englishSubtitle?.trim() || meta.englishSubtitle,
+            introText: b.introText?.trim() || '',
+          };
+        });
+
+      const entries = [...builtins, ...customs].map((entry, idx, arr) => ({
+        ...entry,
+        subsectionCode:
+          arr.length > 1 ? String.fromCharCode(65 + Math.min(25, idx)) : undefined,
+      }));
+
+      return { groupName, entries };
+    }).filter((g) => g.entries.length > 0);
+  }, [
+    enabledSections,
+    enabledCustomBlocks,
+    chapter.exercises.sectionPlacements,
+    chapter.exercises.sectionTitles,
+    chapter.exercises.sectionIntros,
+  ]);
 
   const [responses, setResponses] = useState<ChapterResponses>(initialResponses);
   const [completed, setCompleted] = useState<ExerciseSectionKey[]>(initialCompleted);
@@ -131,6 +213,16 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     setResponses(initialResponses);
     setCompleted(initialCompleted);
   }, [chapter.id, initialResponses, initialCompleted]);
+
+  useEffect(() => {
+    if (embeddedMode && resetSignal > 0) {
+      setResponses({});
+      setCompleted([]);
+      setCheckedSections({});
+      setRevealedModels({});
+      setAiErrors({});
+    }
+  }, [embeddedMode, resetSignal]);
 
   const chapterFrenchContext = useMemo(() => {
     if (chapter.frenchRawText?.trim()) return chapter.frenchRawText;
@@ -394,7 +486,56 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     }
   };
 
-  if (enabledSections.length === 0) {
+  const totalEnabledCount = enabledSections.length + enabledCustomBlocks.length;
+  const totalPracticedCount =
+    completed.filter((k) => chapter.enabledSections[k]).length +
+    enabledCustomBlocks.filter((b) =>
+      completed.includes(b.id as unknown as ExerciseSectionKey),
+    ).length;
+
+  const handleSaveCustomBlock = async (
+    blockId: string,
+    nextBlockResp: ChapterResponses,
+    blockCompleted: ExerciseSectionKey[],
+  ) => {
+    const isNowDone = blockCompleted.length > 0;
+    const nextResponses: ChapterResponses = {
+      ...responsesRef.current,
+      customBlocks: {
+        ...(responsesRef.current.customBlocks || {}),
+        [blockId]: nextBlockResp,
+      },
+    };
+    const keyAsSection = blockId as unknown as ExerciseSectionKey;
+    const currCompleted = completedRef.current;
+    const nextCompleted = isNowDone
+      ? currCompleted.includes(keyAsSection)
+        ? currCompleted
+        : [...currCompleted, keyAsSection]
+      : currCompleted.filter((k) => k !== keyAsSection);
+    setResponses(nextResponses);
+    setCompleted(nextCompleted);
+    await persistProgress(nextResponses, nextCompleted);
+  };
+
+  const handleResetCustomBlock = async (blockId: string) => {
+    const nextCustomMap = { ...(responsesRef.current.customBlocks || {}) };
+    delete nextCustomMap[blockId];
+    const nextResponses: ChapterResponses = { ...responsesRef.current };
+    if (Object.keys(nextCustomMap).length > 0) {
+      nextResponses.customBlocks = nextCustomMap;
+    } else {
+      delete nextResponses.customBlocks;
+    }
+    const keyAsSection = blockId as unknown as ExerciseSectionKey;
+    const nextCompleted = completedRef.current.filter((k) => k !== keyAsSection);
+    setResponses(nextResponses);
+    setCompleted(nextCompleted);
+    setCustomResetCounts((prev) => ({ ...prev, [blockId]: (prev[blockId] || 0) + 1 }));
+    await persistProgress(nextResponses, nextCompleted);
+  };
+
+  if (!embeddedMode && totalEnabledCount === 0) {
     return (
       <div className="bg-white border border-zinc-200 rounded-xl p-10 text-center">
         <h3 className="font-serif text-xl font-semibold text-zinc-900">
@@ -408,94 +549,182 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
   }
 
   return (
-    <div className="space-y-8">
+    <div className={embeddedMode ? '' : 'space-y-8'}>
       {/* Quiz Overview Header */}
-      <div className="bg-white border border-zinc-200 rounded-xl px-6 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="text-xs font-mono text-zinc-500 tabular-nums">
-            End-of-Chapter Workbook · {completed.filter((k) => chapter.enabledSections[k]).length}/
-            {enabledSections.length} sections practiced
+      {!embeddedMode && (
+        <div className="bg-white border border-zinc-200 rounded-xl px-6 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="text-xs font-mono text-zinc-500 tabular-nums">
+              End-of-Chapter Workbook · {totalPracticedCount}/{totalEnabledCount} sections practiced
+            </div>
+            <h2 className="font-serif text-2xl font-semibold text-zinc-900 mt-1">
+              Exercices — {chapter.title || 'Chapter Quiz'}
+            </h2>
           </div>
-          <h2 className="font-serif text-2xl font-semibold text-zinc-900 mt-1">
-            Exercices — {chapter.title || 'Chapter Quiz'}
-          </h2>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {savingNotice && (
-            <span className="text-xs font-medium text-emerald-700">{savingNotice}</span>
-          )}
-          <button
-            type="button"
-            onClick={() => persistProgress(responses, completed, 'Progress saved')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg transition-colors whitespace-nowrap"
-          >
-            <Save className="w-3.5 h-3.5" />
-            Save All Answers
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {savingNotice && (
+              <span className="text-xs font-medium text-emerald-700">{savingNotice}</span>
+            )}
+            <button
+              type="button"
+              onClick={() => persistProgress(responses, completed, 'Progress saved')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save All Answers
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Render Grouped Sections */}
-      {groupedSections.map((group, groupIdx) => {
+      {unifiedGroups.map((group, groupIdx) => {
         const isMultiPartGroup =
-          group.sections.length > 1 ||
-          Boolean(group.sections[0]?.subsectionCode) ||
-          (group.sections[0] && group.sections[0].frenchTitle !== group.groupName);
+          !embeddedMode &&
+          (group.entries.length > 1 ||
+            Boolean(group.entries[0]?.subsectionCode) ||
+            (group.entries[0] && group.entries[0].frenchTitle !== group.groupName));
+
+        const singleEntry = group.entries.length === 1 ? group.entries[0] : null;
+        const singleIsResettable =
+          singleEntry &&
+          singleEntry.sec.key !== 'usefulExpressions' &&
+          singleEntry.sec.key !== 'grammarLesson' &&
+          singleEntry.sec.key !== 'afterArticle';
 
         return (
           <div
-            key={group.groupName}
-            className="bg-white border border-zinc-200 rounded-xl overflow-hidden"
+            key={embeddedBlockId || group.groupName}
+            className={embeddedMode ? '' : 'bg-white border border-zinc-200 rounded-xl overflow-hidden'}
           >
             {/* Overarching Group Header */}
-            <div className="px-6 sm:px-8 py-5 bg-zinc-50/70 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-mono text-blue-700 tabular-nums">
-                  Section {String(groupIdx + 1).padStart(2, '0')}
+            {!embeddedMode && (
+              <div className="px-6 sm:px-8 py-5 bg-zinc-50/70 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-mono text-blue-700 tabular-nums">
+                    Section {String(groupIdx + 1).padStart(2, '0')}
+                  </div>
+                  <h3 className="font-serif text-2xl font-semibold text-zinc-900 mt-0.5">
+                    {group.groupName}
+                  </h3>
                 </div>
-                <h3 className="font-serif text-2xl font-semibold text-zinc-900 mt-0.5">
-                  {group.groupName}
-                </h3>
-              </div>
 
-              {group.sections.length === 1 &&
-                group.sections[0].key !== 'usefulExpressions' &&
-                group.sections[0].key !== 'grammarLesson' &&
-                group.sections[0].key !== 'afterArticle' && (
+                {singleEntry && singleIsResettable && (
                   <button
                     type="button"
-                    onClick={() => resetSection(group.sections[0].key)}
+                    onClick={() =>
+                      singleEntry.kind === 'custom'
+                        ? handleResetCustomBlock(singleEntry.id)
+                        : resetSection(singleEntry.sec.key)
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-md transition-colors whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reset
                   </button>
                 )}
-            </div>
+              </div>
+            )}
 
-            <div className="divide-y divide-zinc-200">
-              {group.sections.map((sec) => {
+            <div className={embeddedMode ? '' : 'divide-y divide-zinc-200'}>
+              {group.entries.map((entry) => {
+                const sec = entry.sec;
                 const isChecked = !!checkedSections[sec.key];
-                const isDone = completed.includes(sec.key);
+                const isDone =
+                  entry.kind === 'custom'
+                    ? completed.includes(entry.id as unknown as ExerciseSectionKey)
+                    : completed.includes(sec.key);
+
+                if (entry.kind === 'custom') {
+                  const block = entry.block;
+                  return (
+                    <section
+                      key={entry.id}
+                      id={`quiz-${entry.id}`}
+                      className="p-6 sm:p-8 space-y-5"
+                    >
+                      {(isMultiPartGroup || isDone) && (
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-zinc-100">
+                          <div>
+                            <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+                              {entry.subsectionCode && (
+                                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-semibold">
+                                  {entry.subsectionCode}
+                                </span>
+                              )}
+                              <span>{entry.englishSubtitle}</span>
+                              {isDone && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-emerald-700 font-medium">Completed</span>
+                                </>
+                              )}
+                            </div>
+                            {isMultiPartGroup && (
+                              <h4 className="font-serif text-lg sm:text-xl font-semibold text-zinc-900 mt-1">
+                                {entry.subsectionCode ? `${entry.subsectionCode}. ` : ''}
+                                {entry.frenchTitle}
+                              </h4>
+                            )}
+                          </div>
+
+                          {group.entries.length > 1 &&
+                            block.type !== 'usefulExpressions' &&
+                            block.type !== 'grammarLesson' &&
+                            block.type !== 'afterArticle' && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetCustomBlock(entry.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-md transition-colors whitespace-nowrap"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Reset
+                              </button>
+                            )}
+                        </div>
+                      )}
+
+                      {entry.introText && (
+                        <div className="px-4 py-3 bg-zinc-50/80 border border-zinc-200/80 rounded-lg text-sm leading-relaxed text-zinc-700 whitespace-pre-line">
+                          <RichInlineText text={entry.introText} />
+                        </div>
+                      )}
+
+                      <CustomBlockQuizRunner
+                        chapter={chapter}
+                        block={block}
+                        initialResponses={
+                          (responses.customBlocks?.[block.id] as ChapterResponses) ||
+                          EMPTY_RESPONSES
+                        }
+                        isDone={isDone}
+                        resetSignal={customResetCounts[block.id] || 0}
+                        onSaveProgress={(nextResp, nextDone) =>
+                          handleSaveCustomBlock(block.id, nextResp, nextDone)
+                        }
+                      />
+                    </section>
+                  );
+                }
 
                 return (
                   <section
                     key={sec.key}
                     id={`quiz-${sec.key}`}
-                    className="p-6 sm:p-8 space-y-5"
+                    className={embeddedMode ? 'space-y-5' : 'p-6 sm:p-8 space-y-5'}
                   >
                     {/* Subsection Header (shown clearly when inside multi-part group or with done/reset status) */}
-                    {(isMultiPartGroup || isDone) && (
+                    {!embeddedMode && (isMultiPartGroup || isDone) && (
                       <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-zinc-100">
                         <div>
                           <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
-                            {sec.subsectionCode && (
+                            {entry.subsectionCode && (
                               <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-semibold">
-                                {sec.subsectionCode}
+                                {entry.subsectionCode}
                               </span>
                             )}
-                            <span>{sec.englishSubtitle}</span>
+                            <span>{entry.englishSubtitle}</span>
                             {isDone && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -505,13 +734,13 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                           </div>
                           {isMultiPartGroup && (
                             <h4 className="font-serif text-lg sm:text-xl font-semibold text-zinc-900 mt-1">
-                              {sec.subsectionCode ? `${sec.subsectionCode}. ` : ''}
-                              {sec.frenchTitle}
+                              {entry.subsectionCode ? `${entry.subsectionCode}. ` : ''}
+                              {entry.frenchTitle}
                             </h4>
                           )}
                         </div>
 
-                        {group.sections.length > 1 &&
+                        {group.entries.length > 1 &&
                           sec.key !== 'usefulExpressions' &&
                           sec.key !== 'grammarLesson' &&
                           sec.key !== 'afterArticle' && (
@@ -528,11 +757,9 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                     )}
 
                     {/* Optional Opening Context / Instructions */}
-                    {chapter.exercises.sectionIntros?.[sec.key]?.trim() && (
+                    {!embeddedMode && entry.introText && (
                       <div className="px-4 py-3 bg-zinc-50/80 border border-zinc-200/80 rounded-lg text-sm leading-relaxed text-zinc-700 whitespace-pre-line">
-                        <RichInlineText
-                          text={chapter.exercises.sectionIntros[sec.key]!.trim()}
-                        />
+                        <RichInlineText text={entry.introText} />
                       </div>
                     )}
 
@@ -2388,3 +2615,75 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     </div>
   );
 };
+
+interface CustomBlockQuizRunnerProps {
+  chapter: Chapter;
+  block: CustomQuizBlock;
+  initialResponses: ChapterResponses;
+  isDone: boolean;
+  resetSignal: number;
+  onSaveProgress: (
+    responses: ChapterResponses,
+    completedSections: ExerciseSectionKey[],
+  ) => Promise<void>;
+}
+
+const CustomBlockQuizRunner: React.FC<CustomBlockQuizRunnerProps> = ({
+  chapter,
+  block,
+  initialResponses,
+  isDone,
+  resetSignal,
+  onSaveProgress,
+}) => {
+  const blockChapter = useMemo<Chapter>(
+    () => ({
+      ...chapter,
+      enabledSections: {
+        comprehension: false,
+        reponds: false,
+        choixMultiple: false,
+        comprehensionChooseForm: false,
+        vocabMatching: false,
+        completez: false,
+        association: false,
+        categories: false,
+        usefulExpressions: false,
+        grammarLesson: false,
+        grammarExercises: false,
+        transformation: false,
+        chooseForm: false,
+        written: false,
+        afterArticle: false,
+        [block.type]: true,
+      },
+      exercises: {
+        ...chapter.exercises,
+        [block.type]: block.data ?? createDefaultQuizBlockData(block.type),
+        sectionPlacements: { [block.type]: block.category },
+        sectionIntros: {},
+        sectionTitles: {},
+        customBlocks: [],
+      },
+    }),
+    [chapter, block],
+  );
+
+  const initialCompleted = useMemo<ExerciseSectionKey[]>(
+    () => (isDone ? [block.type] : EMPTY_COMPLETED),
+    [isDone, block.type],
+  );
+
+  return (
+    <ChapterQuiz
+      chapter={blockChapter}
+      initialResponses={initialResponses}
+      initialCompleted={initialCompleted}
+      onSaveProgress={onSaveProgress}
+      embeddedMode
+      embeddedBlockId={block.id}
+      resetSignal={resetSignal}
+    />
+  );
+};
+

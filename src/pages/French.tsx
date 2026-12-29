@@ -258,7 +258,9 @@ function WorkbookShell() {
 
   const enabledQuizCount = useMemo(() => {
     if (!activeChapter) return 0;
-    return EXERCISE_SECTIONS.filter((s) => activeChapter.enabledSections[s.key]).length;
+    const baseCount = EXERCISE_SECTIONS.filter((s) => activeChapter.enabledSections[s.key]).length;
+    const customCount = (activeChapter.exercises.customBlocks || []).filter((b) => b.enabled).length;
+    return baseCount + customCount;
   }, [activeChapter]);
 
   const handleSignIn = async () => {
@@ -996,9 +998,9 @@ function WorkbookShell() {
                   ) : (
                     <div className="divide-y divide-zinc-100">
                       {chaptersInSelectedPart.map((ch) => {
-                        const enabledCount = EXERCISE_SECTIONS.filter(
-                          (s) => ch.enabledSections[s.key],
-                        ).length;
+                        const enabledCount =
+                          EXERCISE_SECTIONS.filter((s) => ch.enabledSections[s.key]).length +
+                          (ch.exercises.customBlocks || []).filter((b) => b.enabled).length;
                         const tokenCount = ch.paragraphs.reduce(
                           (acc, p) => acc + p.tokens.length,
                           0,
