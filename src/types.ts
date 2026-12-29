@@ -372,8 +372,19 @@ export interface Chapter {
   englishRawText: string;
   paragraphs: AlignedParagraph[];
   audio?: ChapterAudio;
+  accessTier?: 'free' | 'paid';
   enabledSections: EnabledSectionsMap;
   exercises: ChapterExercises;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SiteInfoPage {
+  locale: string;
+  title: string;
+  subtitle: string;
+  sections: BookIntroSection[];
+  isPublished?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

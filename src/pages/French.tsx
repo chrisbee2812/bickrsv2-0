@@ -11,6 +11,7 @@ import {
   type ChapterResponses,
   type ExerciseSectionKey,
   type PartNumber,
+  type SiteInfoPage,
 } from '../types';
 import { createEmptyChapter } from '../utils/textAlignment';
 import { buildSampleA1Chapter } from '../data/sampleChapters';
@@ -21,16 +22,24 @@ import {
   getScopedBookKey,
 } from '../config/languages';
 import {
+  DEFAULT_SITE_LOCALE,
+  getActiveSiteLocales,
+  getSiteCopy,
+  type SiteLocale,
+} from '../config/i18n';
+import {
   deleteUserChapter,
   ensureUserProfile,
   fetchChapterProgress,
   fetchPublishedBooksData,
   fetchPublishedChapters,
+  fetchPublishedSiteInfoPages,
   isAuthorUser,
   saveBookAppendixSections,
   saveBookIntroSections,
   saveBookTitle,
   saveChapterProgress,
+  saveSiteInfoPage,
   saveUserChapter,
   syncLegacyAuthorContent,
 } from '../services/firestoreChapters';
@@ -41,9 +50,11 @@ import { ChapterQuiz } from '../components/ChapterQuiz';
 import { ChapterEditor } from '../components/ChapterEditor';
 import { FrenchAccentBar } from '../components/FrenchAccentBar';
 import { BookIntroView } from '../components/BookIntroView';
+import { HomePage } from '../components/HomePage';
+import { SiteInfoView } from '../components/SiteInfoView';
 import './french.css';
 
-type WorkspaceMode = 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
+type WorkspaceMode = 'home' | 'info' | 'library' | 'intro' | 'appendix' | 'reader' | 'quiz' | 'editor';
 
 function WorkbookShell() {
   const [authReady, setAuthReady] = useState(false);
@@ -65,14 +76,20 @@ function WorkbookShell() {
   const [bookTitleDraft, setBookTitleDraft] = useState('');
   const [savingBookMeta, setSavingBookMeta] = useState(false);
 
+  const [siteInfoPages, setSiteInfoPages] = useState<Record<string, SiteInfoPage>>({});
+  const [savingSiteInfo, setSavingSiteInfo] = useState(false);
+
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [siteLocale, setSiteLocale] = useState<SiteLocale>(DEFAULT_SITE_LOCALE);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(DEFAULT_COURSE_ID);
   const [selectedLevelPartKey, setSelectedLevelPartKey] = useState<string>('A1-1');
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
-  const [mode, setMode] = useState<WorkspaceMode>('reader');
+  const [mode, setMode] = useState<WorkspaceMode>('home');
   const [showTranslation, setShowTranslation] = useState(true);
 
+  const activeSiteLocales = useMemo(() => getActiveSiteLocales(), []);
+  const siteCopy = useMemo(() => getSiteCopy(siteLocale), [siteLocale]);
   const activeCourses = useMemo(() => getActiveCourses(), []);
   const activeCourse = useMemo(
     () => getCourseById(selectedCourseId),
@@ -103,6 +120,7 @@ function WorkbookShell() {
       return Promise.all([
         fetchPublishedChapters(),
         fetchPublishedBooksData(),
+        fetchPublishedSiteInfoPages(),
       ]);
     };
 
@@ -117,6 +135,7 @@ function WorkbookShell() {
             appendixSections: BookIntroSection[];
           }
         >,
+        Record<string, SiteInfoPage>,
       ];
       try {
         result = await attemptLoad();
@@ -130,17 +149,22 @@ function WorkbookShell() {
         }
       }
 
-      const [list, books] = result;
+      const [list, books, infoPages] = result;
       setChapters(list);
       setBooksData(books);
+      setSiteInfoPages(infoPages);
       if (list.length > 0) {
         setSelectedChapterId((prev) =>
           prev && list.some((c) => c.id === prev) ? prev : list[0].id,
         );
         setSelectedLevelPartKey((prev) => prev || `${list[0].level}-${list[0].part}`);
-        setMode((prev) => (prev === 'editor' && !isAuthorUser(currentUser) ? 'reader' : prev));
+        setMode((prev) => (prev === 'editor' && !isAuthorUser(currentUser) ? 'home' : prev));
       } else {
-        setMode((prev) => (prev === 'intro' || prev === 'appendix' ? prev : 'library'));
+        setMode((prev) =>
+          prev === 'home' || prev === 'info' || prev === 'intro' || prev === 'appendix'
+            ? prev
+            : 'home',
+        );
       }
     } catch (err) {
       setSyncError(
@@ -404,89 +428,171 @@ function WorkbookShell() {
     }
   };
 
+  const handleOpenCourse = (courseId: string) => {
+    setSelectedCourseId(courseId);
+    setEditingBookTitle(false);
+    const matching = chapters.filter((c) => (c.courseId || DEFAULT_COURSE_ID) === courseId);
+    if (matching.length > 0) {
+      setSelectedChapterId((prev) =>
+        prev && matching.some((c) => c.id === prev) ? prev : matching[0].id,
+      );
+    } else {
+      setSelectedChapterId(null);
+    }
+    setMode('library');
+  };
+
+  const handleSaveSiteInfo = async (next: {
+    title: string;
+    subtitle: string;
+    sections: BookIntroSection[];
+  }) => {
+    if (!user || !isAuthor) return;
+    setSavingSiteInfo(true);
+    try {
+      const saved = await saveSiteInfoPage(user.uid, siteLocale, next);
+      setSiteInfoPages((prev) => ({ ...prev, [saved.locale]: saved }));
+    } finally {
+      setSavingSiteInfo(false);
+    }
+  };
+
+  const isCourseMode =
+    mode === 'library' ||
+    mode === 'intro' ||
+    mode === 'appendix' ||
+    mode === 'reader' ||
+    mode === 'quiz' ||
+    mode === 'editor';
+
   return (
     <div className="min-h-screen bg-[#FAF9F6] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-8 px-6 sm:px-8 py-3.5 bg-white/95 backdrop-blur border-b border-zinc-200">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-6 px-6 sm:px-8 py-3.5 bg-white/95 backdrop-blur border-b border-zinc-200">
         <button
           type="button"
-          onClick={() => setMode('library')}
+          onClick={() => setMode('home')}
           className="font-serif text-lg font-semibold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 text-left"
         >
-          {activeCourse.brandTitle}
+          {siteCopy.brandName}
         </button>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600">
           <button
             type="button"
-            onClick={() => setMode('library')}
+            onClick={() => setMode('home')}
             className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
-              mode === 'library' ? 'text-zinc-900 underline underline-offset-4' : ''
+              mode === 'home' ? 'text-zinc-900 underline underline-offset-4' : ''
             }`}
           >
-            Library
+            {siteCopy.nav.home}
           </button>
           <button
             type="button"
-            onClick={() => setMode('intro')}
+            onClick={() => setMode('info')}
             className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
-              mode === 'intro' ? 'text-zinc-900 underline underline-offset-4' : ''
+              mode === 'info' ? 'text-zinc-900 underline underline-offset-4' : ''
             }`}
           >
-            Introduction
+            {siteCopy.nav.info}
           </button>
-          <button
-            type="button"
-            disabled={!activeChapter}
-            onClick={() => setMode('reader')}
-            className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
-              mode === 'reader' ? 'text-zinc-900 underline underline-offset-4' : ''
-            }`}
-          >
-            Read Chapter
-          </button>
-          <button
-            type="button"
-            disabled={!activeChapter}
-            onClick={() => setMode('quiz')}
-            className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
-              mode === 'quiz' ? 'text-zinc-900 underline underline-offset-4' : ''
-            }`}
-          >
-            Chapter Quiz
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('appendix')}
-            className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
-              mode === 'appendix' ? 'text-zinc-900 underline underline-offset-4' : ''
-            }`}
-          >
-            Appendix
-          </button>
-          {isAuthor && (
+          {!isCourseMode ? (
             <button
               type="button"
-              disabled={!activeChapter}
-              onClick={handleEditActiveChapter}
-              className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
-                mode === 'editor' && !isNewChapter ? 'text-zinc-900 underline underline-offset-4' : ''
-              }`}
+              onClick={() => handleOpenCourse(selectedCourseId)}
+              className="transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900"
             >
-              Align &amp; Edit
+              {activeCourse.targetName} {siteCopy.nav.booksLabel}
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setMode('library')}
+                className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+                  mode === 'library' ? 'text-zinc-900 underline underline-offset-4' : ''
+                }`}
+              >
+                {siteCopy.nav.library}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('intro')}
+                className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+                  mode === 'intro' ? 'text-zinc-900 underline underline-offset-4' : ''
+                }`}
+              >
+                {siteCopy.nav.introduction}
+              </button>
+              <button
+                type="button"
+                disabled={!activeChapter}
+                onClick={() => setMode('reader')}
+                className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+                  mode === 'reader' ? 'text-zinc-900 underline underline-offset-4' : ''
+                }`}
+              >
+                {siteCopy.nav.readChapter}
+              </button>
+              <button
+                type="button"
+                disabled={!activeChapter}
+                onClick={() => setMode('quiz')}
+                className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+                  mode === 'quiz' ? 'text-zinc-900 underline underline-offset-4' : ''
+                }`}
+              >
+                {siteCopy.nav.quiz}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('appendix')}
+                className={`transition-colors whitespace-nowrap shrink-0 hover:text-zinc-900 ${
+                  mode === 'appendix' ? 'text-zinc-900 underline underline-offset-4' : ''
+                }`}
+              >
+                {siteCopy.nav.appendix}
+              </button>
+              {isAuthor && (
+                <button
+                  type="button"
+                  disabled={!activeChapter}
+                  onClick={handleEditActiveChapter}
+                  className={`transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 hover:text-zinc-900 ${
+                    mode === 'editor' && !isNewChapter ? 'text-zinc-900 underline underline-offset-4' : ''
+                  }`}
+                >
+                  {siteCopy.nav.alignAndEdit}
+                </button>
+              )}
+            </>
           )}
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isAuthor ? (
+          {/* Automatically appears once more than one interface language is enabled in src/config/i18n.ts */}
+          {activeSiteLocales.length > 1 && (
+            <select
+              value={siteLocale}
+              onChange={(e) => setSiteLocale(e.target.value as SiteLocale)}
+              aria-label="Site language"
+              className="px-2 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              {activeSiteLocales.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.nativeLabel}
+                </option>
+              ))}
+            </select>
+          )}
+          {isAuthor && isCourseMode ? (
             <button
               type="button"
               onClick={() => handleStartNewChapter()}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              New Chapter
+              {siteCopy.nav.newChapter}
             </button>
           ) : !user ? (
             <button
@@ -494,11 +600,42 @@ function WorkbookShell() {
               onClick={handleSignIn}
               className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              Sign In
+              {siteCopy.nav.signIn}
             </button>
           ) : null}
         </div>
       </header>
+
+      {/* Compact mobile top links when on Home or Info */}
+      {!isCourseMode && (
+        <div className="md:hidden bg-white border-b border-zinc-200 px-4 py-2 flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setMode('home')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              mode === 'home' ? 'bg-zinc-900 text-white' : 'text-zinc-600'
+            }`}
+          >
+            {siteCopy.nav.home}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('info')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              mode === 'info' ? 'bg-zinc-900 text-white' : 'text-zinc-600'
+            }`}
+          >
+            {siteCopy.nav.info}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenCourse(selectedCourseId)}
+            className="px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap text-blue-700"
+          >
+            {activeCourse.targetName} {siteCopy.nav.booksLabel}
+          </button>
+        </div>
+      )}
 
       {authError && (
         <div className="max-w-350 w-full mx-auto px-4 sm:px-8 pt-3">
@@ -508,9 +645,27 @@ function WorkbookShell() {
 
       {/* Main Content Workspace */}
       <main className="flex-1 max-w-350 w-full mx-auto px-4 sm:px-8 pt-6 sm:pt-8 pb-24">
-        {!authReady || loadingChapters ? (
+        {mode === 'home' ? (
+          <HomePage
+            copy={siteCopy}
+            courses={activeCourses}
+            chapters={chapters}
+            onOpenCourse={handleOpenCourse}
+            onOpenInfo={() => setMode('info')}
+          />
+        ) : mode === 'info' ? (
+          <SiteInfoView
+            locale={siteLocale}
+            copy={siteCopy}
+            page={siteInfoPages[siteLocale] || siteInfoPages[DEFAULT_SITE_LOCALE] || null}
+            canEdit={isAuthor}
+            isSaving={savingSiteInfo}
+            onSavePage={handleSaveSiteInfo}
+            onExploreBooks={() => handleOpenCourse(selectedCourseId)}
+          />
+        ) : !authReady || loadingChapters ? (
           <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-sm text-zinc-500">
-            Loading French workbook...
+            Loading workbook...
           </div>
         ) : syncError ? (
           <div className="bg-white border border-red-200 rounded-xl p-8 max-w-xl mx-auto text-center space-y-3">

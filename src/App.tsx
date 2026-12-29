@@ -67,11 +67,13 @@ function Footer() {
 
 function AppContent() {
   const location = useLocation();
-  const hideAssistant = location.pathname.toLowerCase().startsWith('/french');
+  const isFrench = location.pathname.toLowerCase().startsWith('/french');
+  const hideAssistant = isFrench;
+  const hideChrome = isFrench;
 
   return (
     <div className="min-h-screen bg-slate-950 selection:bg-cyan-500/30 font-sans flex flex-col">
-      <Navbar />
+      {!hideChrome && <Navbar />}
 
       <main className="flex-1">
         <Routes>
@@ -86,7 +88,7 @@ function AppContent() {
         </Routes>
       </main>
 
-      <Footer />
+      {!hideChrome && <Footer />}
       {!hideAssistant && <IAMAssistant />}
     </div>
   );

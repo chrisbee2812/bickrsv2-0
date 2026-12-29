@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -23,6 +24,7 @@ import type {
   ChapterProgress,
   ContentBlock,
   ExerciseSectionKey,
+  SiteInfoPage,
   TableRow,
 } from '../types';
 import { DEFAULT_COURSE_ID } from '../config/languages';
@@ -394,6 +396,10 @@ export async function syncLegacyAuthorContent(userId: string): Promise<void> {
 
 function sanitizeChapterPayload(userId: string, chapter: Chapter) {
   const cleanAudio = sanitizeAudio(chapter.audio);
+  const accessTier =
+    chapter.accessTier === 'free' || chapter.accessTier === 'paid'
+      ? chapter.accessTier
+      : undefined;
   return {
     ownerId: userId,
     courseId: sanitizeCourseId(chapter.courseId),
@@ -408,6 +414,7 @@ function sanitizeChapterPayload(userId: string, chapter: Chapter) {
     enabledSections: chapter.enabledSections,
     exercises: normalizeExercises(chapter.exercises),
     ...(cleanAudio ? { audio: cleanAudio } : {}),
+    ...(accessTier ? { accessTier } : {}),
     isPublished: true,
   };
 }
@@ -450,6 +457,7 @@ export async function saveUserChapter(
           enabledSections: payload.enabledSections,
           exercises: payload.exercises,
           audio: payload.audio || {},
+          accessTier: payload.accessTier ?? deleteField(),
           isPublished: true,
           updatedAt: serverTimestamp(),
         });
@@ -631,6 +639,92 @@ export async function saveBookAppendixSections(
       });
     }
     return normalizedSections;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchPublishedSiteInfoPages(): Promise<Record<string, SiteInfoPage>> {
+  const path = 'siteInfo';
+  try {
+    const q = query(
+      collection(db, 'siteInfo'),
+      where('isPublished', '==', true),
+      limit(20),
+    );
+    const snapshot = await getDocs(q);
+    const result: Record<string, SiteInfoPage> = {};
+    snapshot.docs.forEach((d) => {
+      const data = d.data() as {
+        locale?: string;
+        title?: string;
+        subtitle?: string;
+        sections?: BookIntroSection[];
+        isPublished?: boolean;
+      };
+      const loc = typeof data.locale === 'string' && data.locale ? data.locale : d.id;
+      result[loc] = {
+        locale: loc,
+        title: typeof data.title === 'string' ? data.title : '',
+        subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+        sections: normalizeIntroSections(data.sections),
+        isPublished: Boolean(data.isPublished),
+      };
+    });
+    return result;
+  } catch {
+    // Gracefully fall back to built-in default guide if siteInfo isn't created yet
+    return {};
+  }
+}
+
+export async function saveSiteInfoPage(
+  userId: string,
+  locale: string,
+  data: {
+    title: string;
+    subtitle: string;
+    sections: BookIntroSection[];
+  },
+): Promise<SiteInfoPage> {
+  const cleanLocale = /^[a-z]{2}(-[a-zA-Z]{2})?$/.test(locale.trim())
+    ? locale.trim().toLowerCase()
+    : 'en';
+  const path = `siteInfo/${cleanLocale}`;
+  const ref = doc(db, 'siteInfo', cleanLocale);
+  const title = data.title.trim().slice(0, 200);
+  const subtitle = data.subtitle.trim().slice(0, 300);
+  const sections = normalizeIntroSections(data.sections);
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ownerId: userId,
+        locale: cleanLocale,
+        title,
+        subtitle,
+        sections,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        title,
+        subtitle,
+        sections,
+        isPublished: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      locale: cleanLocale,
+      title,
+      subtitle,
+      sections,
+      isPublished: true,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

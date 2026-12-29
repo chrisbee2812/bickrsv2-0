@@ -46,6 +46,14 @@ service cloud.firestore {
       return val is string && val.size() <= 16 && val.matches('^[a-z]{2}-[a-z]{2}$');
     }
 
+    function isValidAccessTier(val) {
+      return val is string && val.size() <= 16 && val in ['free', 'paid'];
+    }
+
+    function isValidSiteLocale(val) {
+      return val is string && val.size() >= 2 && val.size() <= 10 && val.matches('^[a-z]{2}(-[a-zA-Z]{2})?$');
+    }
+
     function isValidAudioTrack(track) {
       return track is map
         && track.keys().hasOnly(['url', 'fileName', 'label', 'duration'])
@@ -72,7 +80,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
-          'exercises', 'audio', 'isPublished', 'createdAt', 'updatedAt'
+          'exercises', 'audio', 'accessTier', 'isPublished', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
@@ -90,6 +98,7 @@ service cloud.firestore {
         && data.enabledSections is map && data.enabledSections.keys().size() <= 20
         && data.exercises is map && data.exercises.keys().size() <= 20
         && (!('audio' in data) || isValidChapterAudio(data.audio))
+        && (!('accessTier' in data) || isValidAccessTier(data.accessTier))
         && (!('isPublished' in data) || data.isPublished is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -104,7 +113,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
-          'exercises', 'audio', 'isPublished', 'createdAt', 'updatedAt'
+          'exercises', 'audio', 'accessTier', 'isPublished', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
@@ -121,6 +130,7 @@ service cloud.firestore {
         && data.enabledSections is map && data.enabledSections.keys().size() <= 20
         && data.exercises is map && data.exercises.keys().size() <= 20
         && (!('audio' in data) || isValidChapterAudio(data.audio))
+        && (!('accessTier' in data) || isValidAccessTier(data.accessTier))
         && data.isPublished is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -196,6 +206,46 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSiteInfoPage(data, locale) {
+      return data.keys().hasAll([
+          'ownerId', 'locale', 'title', 'subtitle', 'sections', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'locale', 'title', 'subtitle', 'sections', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && isValidSiteLocale(data.locale)
+        && data.locale == locale
+        && data.title is string && data.title.size() <= 200
+        && data.subtitle is string && data.subtitle.size() <= 300
+        && data.sections is list && data.sections.size() <= 40
+        && (data.sections.size() == 0 || data.sections[0] is map)
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Shared localized site info page: readable when published, writable ONLY by the verified author
+    match /siteInfo/{locale} {
+      allow get: if isValidId(locale) && (isAuthor() || existing().isPublished == true);
+      allow list: if resource.data.isPublished == true || isAuthor();
+      allow create: if isValidId(locale)
+        && isAuthor()
+        && isValidSiteInfoPage(incoming(), locale)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(locale)
+        && isAuthor()
+        && isValidSiteInfoPage(incoming(), locale)
+        && incoming().ownerId == existing().ownerId
+        && incoming().locale == existing().locale
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'sections', 'isPublished', 'updatedAt']);
+      allow delete: if isValidId(locale) && isAuthor();
+    }
+
     // Shared published books: readable by anyone accessing the book, writable ONLY by the verified author
     match /books/{bookId} {
       allow get: if isValidId(bookId) && (existing().isPublished == true || isAuthor());
@@ -234,7 +284,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
-          'exercises', 'audio', 'isPublished', 'updatedAt'
+          'exercises', 'audio', 'accessTier', 'isPublished', 'updatedAt'
         ]);
       allow delete: if isValidId(chapterId) && isAuthor();
     }
@@ -300,7 +350,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
             'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
-            'exercises', 'audio', 'isPublished', 'updatedAt'
+            'exercises', 'audio', 'accessTier', 'isPublished', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(chapterId) && isOwner(userId);
       }

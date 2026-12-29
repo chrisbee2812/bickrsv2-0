@@ -86,6 +86,12 @@
           "type": "object",
           "description": "Optional slow and natural pace chapter audio tracks with hosted URLs, labels, and durations."
         },
+        "accessTier": {
+          "type": "string",
+          "enum": ["free", "paid"],
+          "maxLength": 16,
+          "description": "Optional override for future subscription access (free preview or subscribers only)."
+        },
         "isPublished": {
           "type": "boolean",
           "description": "Whether the chapter is published read-only for readers."
@@ -203,9 +209,56 @@
         }
       },
       "required": ["ownerId", "bookKey", "title", "createdAt", "updatedAt"]
+    },
+    "SiteInfoPage": {
+      "title": "SiteInfoPage",
+      "description": "Shared localized Language Workshop info/guide page edited once instead of duplicated inside every book.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10,
+          "pattern": "^[a-z]{2}(-[a-zA-Z]{2})?$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sections": {
+          "type": "array",
+          "description": "Ordered info sections containing subheading, paragraph, list, table, and dual-reading blocks."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the localized info page is published read-only for readers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "locale", "title", "subtitle", "sections", "isPublished", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/siteInfo/{locale}": {
+      "schema": { "$ref": "#/entities/SiteInfoPage" },
+      "description": "Published shared info/guide page per site locale (read-only for readers, editable only by the author)."
+    },
     "/books/{bookId}": {
       "schema": { "$ref": "#/entities/BookMetadata" },
       "description": "Published book titles and introductions (read-only for readers, editable only by the author)."
