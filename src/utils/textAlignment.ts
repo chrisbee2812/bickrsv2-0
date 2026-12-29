@@ -1,15 +1,19 @@
 import { DEFAULT_COURSE_ID } from '../config/languages';
-import type {
-  AlignedParagraph,
-  AlignedToken,
-  CefrLevel,
-  Chapter,
-  ChapterExercises,
-  CompletezItem,
-  ContentBlock,
-  EnabledSectionsMap,
-  GrammarTopic,
-  PartNumber,
+import {
+  QUIZ_GROUPS,
+  type AlignedParagraph,
+  type AlignedToken,
+  type CefrLevel,
+  type Chapter,
+  type ChapterExercises,
+  type CompletezItem,
+  type ContentBlock,
+  type EnabledSectionsMap,
+  type ExerciseSectionKey,
+  type GrammarTopic,
+  type PartNumber,
+  type QuizGroup,
+  type SectionMetadata,
 } from '../types';
 
 export function uid(prefix = 'id'): string {
@@ -371,3 +375,53 @@ export function getGrammarTopicBlocks(topic: GrammarTopic): ContentBlock[] {
 
   return blocks;
 }
+
+export function resolveSectionGroup(
+  sec: SectionMetadata,
+  placements?: Partial<Record<ExerciseSectionKey, QuizGroup>>,
+): QuizGroup {
+  const custom = placements?.[sec.key];
+  if (custom && (QUIZ_GROUPS as readonly string[]).includes(custom)) {
+    return custom;
+  }
+  return sec.group;
+}
+
+export interface DynamicSectionGroup {
+  groupName: QuizGroup;
+  sections: SectionMetadata[];
+}
+
+/**
+ * Groups quiz sections by their effective category placement (default or custom)
+ * in canonical category order and assigns clean alphabetical subsection codes (A, B, C...)
+ * whenever a category holds multiple sections.
+ */
+export function groupExerciseSections(
+  sections: SectionMetadata[],
+  placements?: Partial<Record<ExerciseSectionKey, QuizGroup>>,
+): DynamicSectionGroup[] {
+  const byGroup = new Map<QuizGroup, SectionMetadata[]>();
+  for (const g of QUIZ_GROUPS) {
+    byGroup.set(g, []);
+  }
+  for (const sec of sections) {
+    const targetGroup = resolveSectionGroup(sec, placements);
+    byGroup.get(targetGroup)!.push(sec);
+  }
+
+  const groups: DynamicSectionGroup[] = [];
+  for (const g of QUIZ_GROUPS) {
+    const list = byGroup.get(g)!;
+    if (list.length === 0) continue;
+    const withCodes = list.map((sec, idx) => ({
+      ...sec,
+      group: g,
+      subsectionCode:
+        list.length > 1 ? String.fromCharCode(65 + Math.min(25, idx)) : undefined,
+    }));
+    groups.push({ groupName: g, sections: withCodes });
+  }
+  return groups;
+}
+

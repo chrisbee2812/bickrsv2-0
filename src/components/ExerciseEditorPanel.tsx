@@ -2,16 +2,20 @@ import React, { useRef, useState } from 'react';
 import { Plus, Trash2, Check, ToggleLeft, ToggleRight, X } from 'lucide-react';
 import {
   EXERCISE_SECTIONS,
+  QUIZ_GROUPS,
   type ChapterExercises,
   type EnabledSectionsMap,
   type ExerciseSectionKey,
   type GrammarPracticeStyle,
+  type QuizGroup,
 } from '../types';
 import {
   collectCompletezAnswerWords,
   getBlankCount,
   getExpectedBlankAnswers,
   getGrammarTopicBlocks,
+  groupExerciseSections,
+  resolveSectionGroup,
   splitSentenceBlanks,
   syncCompletezWordBank,
   uid,
@@ -35,8 +39,50 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
   const [extraBankDraft, setExtraBankDraft] = useState('');
   const completezInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  const activeMeta = EXERCISE_SECTIONS.find((s) => s.key === activeKey)!;
+  const activeBaseMeta = EXERCISE_SECTIONS.find((s) => s.key === activeKey)!;
+  const groupedAllSections = groupExerciseSections(
+    EXERCISE_SECTIONS,
+    exercises.sectionPlacements,
+  );
+  const activeGroupName = resolveSectionGroup(
+    activeBaseMeta,
+    exercises.sectionPlacements,
+  );
+  const activeMeta =
+    groupedAllSections
+      .flatMap((g) => g.sections)
+      .find((s) => s.key === activeKey) || activeBaseMeta;
+  const isCustomPlacement = activeGroupName !== activeBaseMeta.group;
   const isEnabled = enabledSections[activeKey];
+  const activeSectionIntro = exercises.sectionIntros?.[activeKey] || '';
+
+  const handleChangePlacement = (nextGroup: QuizGroup) => {
+    const nextPlacements = { ...(exercises.sectionPlacements || {}) };
+    if (nextGroup === activeBaseMeta.group) {
+      delete nextPlacements[activeKey];
+    } else {
+      nextPlacements[activeKey] = nextGroup;
+    }
+    onChangeExercises({
+      ...exercises,
+      sectionPlacements:
+        Object.keys(nextPlacements).length > 0 ? nextPlacements : undefined,
+    });
+  };
+
+  const handleChangeSectionIntro = (value: string) => {
+    const nextIntros = { ...(exercises.sectionIntros || {}) };
+    if (value.length === 0) {
+      delete nextIntros[activeKey];
+    } else {
+      nextIntros[activeKey] = value;
+    }
+    onChangeExercises({
+      ...exercises,
+      sectionIntros:
+        Object.keys(nextIntros).length > 0 ? nextIntros : undefined,
+    });
+  };
 
   const getItemCount = (key: ExerciseSectionKey): number => {
     switch (key) {
@@ -87,77 +133,76 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
         </div>
 
         <div className="divide-y divide-zinc-100">
-          {EXERCISE_SECTIONS.map((sec, idx) => {
-            const active = activeKey === sec.key;
-            const enabled = enabledSections[sec.key];
-            const count = getItemCount(sec.key);
-            const showGroupHeader =
-              idx === 0 || EXERCISE_SECTIONS[idx - 1].group !== sec.group;
+          {groupedAllSections.map((group) => (
+            <React.Fragment key={group.groupName}>
+              <div className="px-4 py-2 bg-zinc-50/90 text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500">
+                {group.groupName}
+              </div>
+              {group.sections.map((sec) => {
+                const active = activeKey === sec.key;
+                const enabled = enabledSections[sec.key];
+                const count = getItemCount(sec.key);
 
-            return (
-              <React.Fragment key={sec.key}>
-                {showGroupHeader && (
-                  <div className="px-4 py-2 bg-zinc-50/90 text-[11px] font-mono font-semibold uppercase tracking-wide text-zinc-500">
-                    {sec.group}
-                  </div>
-                )}
-                <div
-                  className={`flex items-center justify-between gap-2 px-4 py-2.5 transition-colors ${
-                    active ? 'bg-blue-50/70' : 'hover:bg-zinc-50'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setActiveKey(sec.key)}
-                    className="flex-1 min-w-0 text-left py-0.5"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      {sec.subsectionCode && (
-                        <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-zinc-100 text-[10px] font-mono font-semibold text-zinc-600 shrink-0">
-                          {sec.subsectionCode}
-                        </span>
-                      )}
-                      <span
-                        className={`text-xs font-semibold truncate ${
-                          active ? 'text-blue-800' : enabled ? 'text-zinc-900' : 'text-zinc-400'
-                        }`}
-                      >
-                        {sec.frenchTitle}
-                      </span>
-                      <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
-                        ({count})
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                      {sec.englishSubtitle}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onToggleSection(sec.key)}
-                    aria-label={`${enabled ? 'Exclude' : 'Include'} ${sec.frenchTitle}`}
-                    title={enabled ? 'Included in chapter' : 'Excluded from chapter'}
-                    className={`shrink-0 p-1 rounded transition-colors ${
-                      enabled ? 'text-blue-700 hover:bg-blue-100/60' : 'text-zinc-400 hover:bg-zinc-100'
+                return (
+                  <div
+                    key={sec.key}
+                    className={`flex items-center justify-between gap-2 px-4 py-2.5 transition-colors ${
+                      active ? 'bg-blue-50/70' : 'hover:bg-zinc-50'
                     }`}
                   >
-                    {enabled ? (
-                      <ToggleRight className="w-6 h-6" />
-                    ) : (
-                      <ToggleLeft className="w-6 h-6" />
-                    )}
-                  </button>
-                </div>
-              </React.Fragment>
-            );
-          })}
+                    <button
+                      type="button"
+                      onClick={() => setActiveKey(sec.key)}
+                      className="flex-1 min-w-0 text-left py-0.5"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        {sec.subsectionCode && (
+                          <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-zinc-100 text-[10px] font-mono font-semibold text-zinc-600 shrink-0">
+                            {sec.subsectionCode}
+                          </span>
+                        )}
+                        <span
+                          className={`text-xs font-semibold truncate ${
+                            active ? 'text-blue-800' : enabled ? 'text-zinc-900' : 'text-zinc-400'
+                          }`}
+                        >
+                          {sec.frenchTitle}
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+                          ({count})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                        {sec.englishSubtitle}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleSection(sec.key)}
+                      aria-label={`${enabled ? 'Exclude' : 'Include'} ${sec.frenchTitle}`}
+                      title={enabled ? 'Included in chapter' : 'Excluded from chapter'}
+                      className={`shrink-0 p-1 rounded transition-colors ${
+                        enabled ? 'text-blue-700 hover:bg-blue-100/60' : 'text-zinc-400 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {enabled ? (
+                        <ToggleRight className="w-6 h-6" />
+                      ) : (
+                        <ToggleLeft className="w-6 h-6" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
         </div>
       </aside>
 
       {/* Active Section Editor */}
       <div className="lg:col-span-8 bg-white border border-zinc-200 rounded-xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-6 border-b border-zinc-200">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-zinc-200">
           <div>
             <div className="text-xs font-mono text-zinc-500">
               {activeMeta.group}
@@ -182,6 +227,51 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
             {isEnabled ? <Check className="w-3.5 h-3.5" /> : null}
             {isEnabled ? 'Included in Chapter' : 'Excluded (Click to Include)'}
           </button>
+        </div>
+
+        {/* Category Placement & Optional Opening Context */}
+        <div className="mb-6 p-4 bg-zinc-50/70 border border-zinc-200 rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-medium text-zinc-700">
+              Place under category
+            </label>
+            <div className="flex items-center gap-2">
+              <select
+                value={activeGroupName}
+                onChange={(e) => handleChangePlacement(e.target.value as QuizGroup)}
+                className="px-3 py-1.5 text-xs font-medium text-zinc-900 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+              >
+                {QUIZ_GROUPS.map((group) => (
+                  <option key={group} value={group}>
+                    {group}
+                  </option>
+                ))}
+              </select>
+              {isCustomPlacement && (
+                <button
+                  type="button"
+                  onClick={() => handleChangePlacement(activeBaseMeta.group)}
+                  className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-zinc-700">
+              Opening context / instructions (optional)
+            </label>
+            <textarea
+              rows={2}
+              maxLength={4000}
+              value={activeSectionIntro}
+              onChange={(e) => handleChangeSectionIntro(e.target.value)}
+              placeholder="Optional text displayed at the start of this quiz section (supports **bold**)."
+              className="w-full px-3 py-2 text-xs leading-relaxed text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+            />
+          </div>
         </div>
 
         {!isEnabled && (

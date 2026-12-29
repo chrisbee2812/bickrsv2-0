@@ -14,18 +14,20 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type {
-  AlignedParagraph,
-  BookIntroSection,
-  Chapter,
-  ChapterAudio,
-  ChapterAudioTrack,
-  ChapterExercises,
-  ChapterProgress,
-  ContentBlock,
-  ExerciseSectionKey,
-  SiteInfoPage,
-  TableRow,
+import {
+  QUIZ_GROUPS,
+  type AlignedParagraph,
+  type BookIntroSection,
+  type Chapter,
+  type ChapterAudio,
+  type ChapterAudioTrack,
+  type ChapterExercises,
+  type ChapterProgress,
+  type ContentBlock,
+  type ExerciseSectionKey,
+  type QuizGroup,
+  type SiteInfoPage,
+  type TableRow,
 } from '../types';
 import { DEFAULT_COURSE_ID } from '../config/languages';
 
@@ -246,6 +248,26 @@ function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
           blocks: normalizeContentBlocks(exercises.afterArticle.blocks),
         }
       : { title: '', blocks: [] },
+    ...(exercises.sectionPlacements && typeof exercises.sectionPlacements === 'object'
+      ? {
+          sectionPlacements: Object.fromEntries(
+            Object.entries(exercises.sectionPlacements).filter(
+              ([, val]) =>
+                typeof val === 'string' &&
+                (QUIZ_GROUPS as readonly string[]).includes(val),
+            ),
+          ) as Partial<Record<ExerciseSectionKey, QuizGroup>>,
+        }
+      : {}),
+    ...(exercises.sectionIntros && typeof exercises.sectionIntros === 'object'
+      ? {
+          sectionIntros: Object.fromEntries(
+            Object.entries(exercises.sectionIntros)
+              .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+              .map(([k, val]) => [k, String(val).slice(0, 4000)]),
+          ) as Partial<Record<ExerciseSectionKey, string>>,
+        }
+      : {}),
   };
 }
 

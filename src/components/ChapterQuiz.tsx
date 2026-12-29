@@ -17,15 +17,16 @@ import {
   type Chapter,
   type ChapterResponses,
   type ExerciseSectionKey,
-  type SectionMetadata,
 } from '../types';
 import {
   countWords,
   getBlankResponseKey,
   getExpectedBlankAnswers,
   getGrammarTopicBlocks,
+  groupExerciseSections,
   normalizeFrenchAnswer,
   splitSentenceBlanks,
+  type DynamicSectionGroup,
 } from '../utils/textAlignment';
 import { checkFrenchWithAi } from '../services/aiChecker';
 import { AiFeedbackCard } from './AiFeedbackCard';
@@ -56,11 +57,6 @@ function deterministicShuffle<T>(items: T[], seedStr: string): T[] {
   return arr;
 }
 
-interface SectionGroupRender {
-  groupName: SectionMetadata['group'];
-  sections: SectionMetadata[];
-}
-
 export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
   chapter,
   initialResponses,
@@ -72,18 +68,14 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     [chapter.enabledSections],
   );
 
-  const groupedSections = useMemo<SectionGroupRender[]>(() => {
-    const groups: SectionGroupRender[] = [];
-    for (const sec of enabledSections) {
-      const last = groups[groups.length - 1];
-      if (last && last.groupName === sec.group) {
-        last.sections.push(sec);
-      } else {
-        groups.push({ groupName: sec.group, sections: [sec] });
-      }
-    }
-    return groups;
-  }, [enabledSections]);
+  const groupedSections = useMemo<DynamicSectionGroup[]>(
+    () =>
+      groupExerciseSections(
+        enabledSections,
+        chapter.exercises.sectionPlacements,
+      ),
+    [enabledSections, chapter.exercises.sectionPlacements],
+  );
 
   const [responses, setResponses] = useState<ChapterResponses>(initialResponses);
   const [completed, setCompleted] = useState<ExerciseSectionKey[]>(initialCompleted);
@@ -447,7 +439,9 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
       {/* Render Grouped Sections */}
       {groupedSections.map((group, groupIdx) => {
         const isMultiPartGroup =
-          group.sections.length > 1 || Boolean(group.sections[0]?.subsectionCode);
+          group.sections.length > 1 ||
+          Boolean(group.sections[0]?.subsectionCode) ||
+          (group.sections[0] && group.sections[0].frenchTitle !== group.groupName);
 
         return (
           <div
@@ -530,6 +524,15 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                               Reset
                             </button>
                           )}
+                      </div>
+                    )}
+
+                    {/* Optional Opening Context / Instructions */}
+                    {chapter.exercises.sectionIntros?.[sec.key]?.trim() && (
+                      <div className="px-4 py-3 bg-zinc-50/80 border border-zinc-200/80 rounded-lg text-sm leading-relaxed text-zinc-700 whitespace-pre-line">
+                        <RichInlineText
+                          text={chapter.exercises.sectionIntros[sec.key]!.trim()}
+                        />
                       </div>
                     )}
 

@@ -62,18 +62,23 @@ export type ExerciseSectionKey =
   | 'written'
   | 'afterArticle';
 
+export const QUIZ_GROUPS = [
+  'Compréhension de lecture',
+  'Exercices de vocabulaire',
+  'Expressions utiles',
+  'Grammaire',
+  'Production écrite',
+  'Article & Notes',
+] as const;
+
+export type QuizGroup = (typeof QUIZ_GROUPS)[number];
+
 export interface SectionMetadata {
   key: ExerciseSectionKey;
   frenchTitle: string;
   englishSubtitle: string;
-  group:
-    | 'Compréhension de lecture'
-    | 'Exercices de vocabulaire'
-    | 'Expressions utiles'
-    | 'Grammaire'
-    | 'Production écrite'
-    | 'Article & Notes';
-  subsectionCode?: 'A' | 'B' | 'C' | 'D';
+  group: QuizGroup;
+  subsectionCode?: string;
 }
 
 export const EXERCISE_SECTIONS: SectionMetadata[] = [
@@ -101,7 +106,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
   {
     key: 'comprehensionChooseForm',
     frenchTitle: 'Forme correcte',
-    englishSubtitle: 'Choose between two words/forms (optional)',
+    englishSubtitle: 'Two-option choice (optional)',
     group: 'Compréhension de lecture',
     subsectionCode: 'D',
   },
@@ -366,6 +371,8 @@ export interface ChapterExercises {
   chooseForm: ChooseFormItem[];
   written: WrittenPromptItem[];
   afterArticle?: AfterArticleData;
+  sectionPlacements?: Partial<Record<ExerciseSectionKey, QuizGroup>>;
+  sectionIntros?: Partial<Record<ExerciseSectionKey, string>>;
 }
 
 export interface Chapter {
