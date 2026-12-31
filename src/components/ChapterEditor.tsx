@@ -469,7 +469,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               </div>
               <div className="space-y-5 max-w-[74ch]">
                 {draft.paragraphs.map((p) => (
-                  <p key={p.id} className="leading-[1.35]">
+                  <p key={p.id} className="flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.35]">
                     {p.tokens.map((t) => (
                       <InterlinearPair
                         key={t.id}

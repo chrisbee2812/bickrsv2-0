@@ -26,62 +26,30 @@ function parseRichSegments(text: string): RichSegment[] {
   return segments;
 }
 
-function splitRichWords(text: string): RichSegment[][] {
-  const segments = parseRichSegments(text);
-  const words: RichSegment[][] = [];
-  let currentWord: RichSegment[] = [];
-
-  for (const seg of segments) {
-    const pieces = seg.text.split(/(\s+)/);
-    for (const piece of pieces) {
-      if (!piece) continue;
-      if (/^\s+$/.test(piece)) {
-        if (currentWord.length > 0) {
-          words.push(currentWord);
-          currentWord = [];
-        }
-      } else {
-        currentWord.push({ text: piece, bold: seg.bold });
-      }
-    }
-  }
-
-  if (currentWord.length > 0) {
-    words.push(currentWord);
-  }
-
-  return words;
-}
-
-interface DistributedLineProps {
+interface PairLineProps {
   text: string;
   className: string;
 }
 
-const DistributedLine: React.FC<DistributedLineProps> = ({ text, className }) => {
-  const words = splitRichWords(text);
+const PairLine: React.FC<PairLineProps> = ({ text, className }) => {
+  const trimmed = text.trim();
+  const segments = parseRichSegments(trimmed);
 
-  if (words.length === 0) {
-    return <span className={`${className} block`}>{'\u00A0'}</span>;
+  if (segments.length === 0) {
+    return <span className={`${className} block text-center`}>{'\u00A0'}</span>;
   }
 
   return (
-    <span
-      className={`${className} flex flex-wrap items-baseline justify-evenly gap-x-[0.28em]`}
-    >
-      {words.map((wordSegments, wIdx) => (
-        <span key={wIdx} className="inline-block whitespace-nowrap">
-          {wordSegments.map((seg, sIdx) =>
-            seg.bold ? (
-              <strong key={sIdx} className="font-bold">
-                {seg.text}
-              </strong>
-            ) : (
-              <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
-            ),
-          )}
-        </span>
-      ))}
+    <span className={`${className} block text-center`}>
+      {segments.map((seg, sIdx) =>
+        seg.bold ? (
+          <strong key={sIdx} className="font-bold">
+            {seg.text}
+          </strong>
+        ) : (
+          <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
+        ),
+      )}
     </span>
   );
 };
@@ -134,11 +102,11 @@ export const InterlinearPair: React.FC<InterlinearPairProps> = ({
       }
       className={`interlinear-pair scroll-mt-40 ${highlightClass} ${interactiveClass} ${className}`}
     >
-      <DistributedLine
+      <PairLine
         text={hasGloss ? en : ''}
         className={`${enClassName} ${hasGloss ? '' : 'text-transparent select-none'}`}
       />
-      <DistributedLine
+      <PairLine
         text={fr}
         className={`${frClassName} ${highlighted ? 'text-blue-950 font-medium' : ''}`}
       />

@@ -268,7 +268,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 key={paragraph.id}
                 className={
                   showTranslation
-                    ? 'leading-[1.08] text-zinc-900'
+                    ? 'flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.08] text-zinc-900'
                     : 'font-serif text-[19px] sm:text-[21px] leading-[1.48] text-zinc-900'
                 }
               >
@@ -298,7 +298,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             ? `Jump audio to ${token.fr}`
                             : undefined
                         }
-                        className={`group rounded px-1 py-0 -mx-0.5 transition-colors ${
+                        className={`group rounded px-1 py-0 transition-colors ${
                           tokenTimestamp !== undefined
                             ? 'cursor-pointer hover:bg-blue-50/70'
                             : 'hover:bg-blue-50/70'

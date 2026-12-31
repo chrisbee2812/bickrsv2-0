@@ -111,7 +111,7 @@ export const ContentBlocksRenderer: React.FC<ContentBlocksRendererProps> = ({ bl
               {block.caption && (
                 <div className="text-xs font-mono text-zinc-500">{block.caption}</div>
               )}
-              <p className="leading-[1.1]">
+              <p className="flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.1]">
                 {block.tokens.map((token) => (
                   <InterlinearPair
                     key={token.id}

@@ -60,12 +60,8 @@
 }
 
 .interlinear-pair {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: stretch;
+  display: inline-block;
   vertical-align: bottom;
-  width: fit-content;
+  text-align: center;
   max-width: 100%;
-  margin-right: 0.56rem;
-  margin-bottom: 0.28rem;
 }
