@@ -62,12 +62,12 @@ const DistributedLine: React.FC<DistributedLineProps> = ({ text, className }) =>
   const words = splitRichWords(text);
 
   if (words.length === 0) {
-    return <span className={`${className} block w-full`}>{'\u00A0'}</span>;
+    return <span className={`${className} block`}>{'\u00A0'}</span>;
   }
 
   return (
     <span
-      className={`${className} flex flex-wrap items-baseline justify-evenly w-full gap-x-[0.28em]`}
+      className={`${className} flex flex-wrap items-baseline justify-evenly gap-x-[0.28em]`}
     >
       {words.map((wordSegments, wIdx) => (
         <span key={wIdx} className="inline-block whitespace-nowrap">
