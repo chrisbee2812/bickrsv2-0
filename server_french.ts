@@ -9,18 +9,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 
 interface CheckFrenchRequestBody {
-  mode?: 'reponds' | 'written';
+  mode?: 'reponds' | 'written' | 'mission';
   level?: string;
   targetLanguage?: string;
   nativeLanguage?: string;
   chapterTitle?: string;
   chapterFrenchText?: string;
+  chapterExpressions?: string[];
   questionOrPrompt?: string;
+  consignes?: string[];
   sampleOrModelAnswer?: string;
   guidance?: string;
   minWords?: number;
   maxWords?: number;
   studentAnswer?: string;
+  attemptNumber?: number;
+  previousScore?: number;
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -97,8 +101,13 @@ async function createServer() {
     }
 
     const body = (req.body || {}) as CheckFrenchRequestBody;
-    const mode = body.mode === 'reponds' ? 'reponds' : 'written';
-    const level = typeof body.level === 'string' ? body.level.slice(0, 10) : 'A1';
+    const mode: 'reponds' | 'written' | 'mission' =
+      body.mode === 'reponds'
+        ? 'reponds'
+        : body.mode === 'mission'
+          ? 'mission'
+          : 'written';
+    const level = typeof body.level === 'string' ? body.level.slice(0, 10) : 'B1';
     const targetLanguage =
       typeof body.targetLanguage === 'string' && body.targetLanguage.trim()
         ? body.targetLanguage.trim().slice(0, 40)
@@ -110,8 +119,20 @@ async function createServer() {
     const chapterTitle = typeof body.chapterTitle === 'string' ? body.chapterTitle.slice(0, 200) : '';
     const chapterFrenchText =
       typeof body.chapterFrenchText === 'string' ? body.chapterFrenchText.slice(0, 10000) : '';
+    const chapterExpressions = Array.isArray(body.chapterExpressions)
+      ? body.chapterExpressions
+          .map((e) => (typeof e === 'string' ? e.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 30)
+      : [];
+    const consignes = Array.isArray(body.consignes)
+      ? body.consignes
+          .map((c) => (typeof c === 'string' ? c.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 15)
+      : [];
     const questionOrPrompt =
-      typeof body.questionOrPrompt === 'string' ? body.questionOrPrompt.trim().slice(0, 1500) : '';
+      typeof body.questionOrPrompt === 'string' ? body.questionOrPrompt.trim().slice(0, 2000) : '';
     const sampleOrModelAnswer =
       typeof body.sampleOrModelAnswer === 'string' ? body.sampleOrModelAnswer.trim().slice(0, 2500) : '';
     const guidance = typeof body.guidance === 'string' ? body.guidance.trim().slice(0, 1000) : '';
@@ -119,6 +140,12 @@ async function createServer() {
     const maxWords = typeof body.maxWords === 'number' ? body.maxWords : undefined;
     const studentAnswer =
       typeof body.studentAnswer === 'string' ? body.studentAnswer.trim().slice(0, 6000) : '';
+    const attemptNumber =
+      typeof body.attemptNumber === 'number' && body.attemptNumber >= 1
+        ? Math.floor(body.attemptNumber)
+        : 1;
+    const previousScore =
+      typeof body.previousScore === 'number' ? body.previousScore : undefined;
 
     if (!studentAnswer) {
       res.status(400).json({ error: `Please write an answer in ${targetLanguage} before checking with AI.` });
@@ -137,6 +164,14 @@ async function createServer() {
       },
     });
 
+    const wordCount = studentAnswer.split(/\s+/).filter(Boolean).length;
+    const wordTargetInfo =
+      minWords && maxWords
+        ? `${minWords}–${maxWords} words (student wrote ${wordCount} words)`
+        : minWords
+          ? `at least ${minWords} words (student wrote ${wordCount} words)`
+          : `not specified (student wrote ${wordCount} words)`;
+
     const systemInstruction =
       mode === 'reponds'
         ? [
@@ -146,89 +181,157 @@ async function createServer() {
             'Calibrate expectations to the student level (for A1/A2, keep feedback encouraging and focus on essential grammar; for B1–C2, comment on nuance and style as appropriate).',
             `If the ${targetLanguage} answer is already completely natural and accurate, return an empty corrections array and praise their work.`,
           ].join(' ')
-        : [
-            `You are a warm, encouraging ${targetLanguage} writing tutor evaluating a learner's writing exercise at CEFR level ${level}.`,
-            `Evaluate: (1) how well the student addressed the prompt and any guidance notes, (2) length/completeness relative to any target word range, and (3) ${targetLanguage} grammar, spelling, accents, verb tenses, and phrasing.`,
-            `Write explanations and tips in clear ${nativeLanguage} while keeping the correctedVersion in natural ${targetLanguage} close to the student’s own ideas and voice.`,
-            'Calibrate rigor to their CEFR level (concise and supportive at A1/A2, richer stylistic/connective guidance at B1–C2).',
-            'If the writing is already accurate and natural, return an empty corrections array.',
-          ].join(' ');
-
-    const wordTargetInfo =
-      minWords && maxWords
-        ? `${minWords}–${maxWords} words`
-        : minWords
-          ? `at least ${minWords} words`
-          : 'not specified';
+        : mode === 'mission'
+          ? [
+              `You are a warm, encouraging ${targetLanguage} coach evaluating a short real-life communication task ("Une petite mission") at CEFR level ${level}.`,
+              `Focus on whether the message would actually succeed in real life in France: tone, politeness (tu/vous), clarity, natural phrasing, and key grammar.`,
+              `Write feedback and explanations in clear ${nativeLanguage} while quoting short ${targetLanguage} snippets.`,
+              `CRITICAL: Do NOT rewrite the entire student message! Give targeted corrections with explanations and suggestions so the learner can revise it themselves. Always set correctedVersion to an empty string "".`,
+            ].join(' ')
+          : [
+              `You are a warm, encouraging ${targetLanguage} writing tutor evaluating a learner's guided writing exercise ("Production écrite") at CEFR level ${level}.`,
+              `Score the student strictly on these FIVE weighted criteria (each 0–100 integer):`,
+              `1) Completing the task (key: "task", weight: 25) — addressed the prompt, all consignes, and target word range.`,
+              `2) Grammar accuracy (key: "grammar", weight: 25) — verb tenses (e.g. passé composé vs imparfait), conjugation, sentence structure.`,
+              `3) Vocabulary and expressions (key: "vocabulary", weight: 20) — range, naturalness, and use of chapter expressions when provided.`,
+              `4) Coherence and organisation (key: "coherence", weight: 20) — flow, connectors, logical progression.`,
+              `5) Spelling and agreement (key: "spelling", weight: 10) — spelling, accents, gender/number agreement.`,
+              `Write explanations, strengths, rubric comments, and improvement suggestions in clear ${nativeLanguage}, keeping quoted ${targetLanguage} error/fix pairs in ${targetLanguage}.`,
+              `CRITICAL RULE: Do NOT rewrite the entire essay! Learners must learn from their mistakes and revise their own work. Always set correctedVersion to an empty string "".`,
+              attemptNumber > 1 && previousScore !== undefined
+                ? `This is revision attempt #${attemptNumber} (previous score: ${previousScore}/100). Acknowledge improvements warmly.`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
 
     const userPrompt = [
-      `Exercise Type: ${mode === 'reponds' ? 'Réponds aux questions (Reading comprehension)' : 'Production écrite (Creative/guided writing)'}`,
+      `Exercise Type: ${
+        mode === 'reponds'
+          ? 'Réponds aux questions (Reading comprehension)'
+          : mode === 'mission'
+            ? 'Une petite mission (Real-life communication task)'
+            : 'Production écrite (Guided writing with 5-criterion rubric)'
+      }`,
       `CEFR Level: ${level}`,
       chapterTitle ? `Chapter Title: ${chapterTitle}` : '',
       chapterFrenchText ? `Chapter ${targetLanguage} Text (reference):\n${chapterFrenchText}` : '',
+      chapterExpressions.length > 0 && mode === 'written'
+        ? `Chapter Expressions to Watch For:\n- ${chapterExpressions.join('\n- ')}`
+        : '',
       `Question / Prompt:\n${questionOrPrompt}`,
+      consignes.length > 0 ? `Consignes (required checklist):\n- ${consignes.join('\n- ')}` : '',
       guidance ? `Teacher Guidance / Focus:\n${guidance}` : '',
-      mode === 'written' ? `Target Length: ${wordTargetInfo}` : '',
-      sampleOrModelAnswer ? `Author Reference / Model Answer:\n${sampleOrModelAnswer}` : '',
+      mode !== 'reponds' ? `Target Length: ${wordTargetInfo}` : '',
+      sampleOrModelAnswer ? `Author Reference (do NOT copy/reveal verbatim to student):\n${sampleOrModelAnswer}` : '',
       `Student Answer (${targetLanguage}):\n${studentAnswer}`,
     ]
       .filter(Boolean)
       .join('\n\n');
+
+    const baseSchemaProperties = {
+      verdict: {
+        type: 'string',
+        enum: ['excellent', 'good', 'needs_work'],
+        description: 'Overall assessment tier for this level.',
+      },
+      scoreLabel: {
+        type: 'string',
+        description: 'Short encouraging label summarizing performance (e.g. "Très bien !", "Strong effort — a few tense fixes", "Good start — revise the highlighted points").',
+      },
+      comprehensionCheck: {
+        type: 'string',
+        description: '1-2 sentences evaluating whether the response addressed the prompt / consignes / word count.',
+      },
+      strengths: {
+        type: 'string',
+        description: '1-2 sentences of specific positive feedback highlighting what the learner did well.',
+      },
+      corrections: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            original: { type: 'string' },
+            corrected: { type: 'string' },
+            explanation: { type: 'string' },
+          },
+          required: ['original', 'corrected', 'explanation'],
+        },
+        description: 'Targeted snippet corrections with explanations. Empty array if no corrections needed. Do NOT paste the entire essay.',
+      },
+      improvements: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2-4 concrete, actionable suggestions for how the learner can revise and improve their own text.',
+      },
+      correctedVersion: {
+        type: 'string',
+        description:
+          mode === 'reponds'
+            ? 'Clean, natural corrected French version of the short sentence answer.'
+            : 'MUST be an empty string "" — do NOT rewrite the student essay.',
+      },
+      nextTip: {
+        type: 'string',
+        description: 'One practical study or writing tip for this CEFR level.',
+      },
+    };
+
+    const writtenRubricProperty = {
+      rubric: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            key: {
+              type: 'string',
+              enum: ['task', 'grammar', 'vocabulary', 'coherence', 'spelling'],
+            },
+            label: { type: 'string' },
+            weight: { type: 'integer' },
+            score: { type: 'integer', description: '0 to 100 score for this criterion.' },
+            comment: { type: 'string', description: 'One concise sentence explaining this criterion score.' },
+          },
+          required: ['key', 'label', 'weight', 'score', 'comment'],
+        },
+        description:
+          'Exactly 5 criteria: task (25%), grammar (25%), vocabulary (20%), coherence (20%), spelling (10%).',
+      },
+    };
 
     const responseFormat = {
       type: 'text' as const,
       mime_type: 'application/json',
       schema: {
         type: 'object',
-        properties: {
-          verdict: {
-            type: 'string',
-            enum: ['excellent', 'good', 'needs_work'],
-            description: 'Overall assessment tier for this level.',
-          },
-          scoreLabel: {
-            type: 'string',
-            description: 'Short label summarizing performance (e.g. "Très bien !", "Good effort — minor fixes", "Needs a closer look").',
-          },
-          comprehensionCheck: {
-            type: 'string',
-            description: '1-2 sentences evaluating whether the response answered the question accurately or addressed the prompt.',
-          },
-          strengths: {
-            type: 'string',
-            description: '1-2 sentences highlighting what the student did well.',
-          },
-          corrections: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                original: { type: 'string' },
-                corrected: { type: 'string' },
-                explanation: { type: 'string' },
-              },
-              required: ['original', 'corrected', 'explanation'],
-            },
-            description: 'Specific French mistakes and explanations. Empty array if no corrections needed.',
-          },
-          correctedVersion: {
-            type: 'string',
-            description: 'Clean, natural corrected French version of the student answer.',
-          },
-          nextTip: {
-            type: 'string',
-            description: 'One practical study or writing tip for this CEFR level.',
-          },
-        },
-        required: [
-          'verdict',
-          'scoreLabel',
-          'comprehensionCheck',
-          'strengths',
-          'corrections',
-          'correctedVersion',
-          'nextTip',
-        ],
+        properties:
+          mode === 'written'
+            ? { ...baseSchemaProperties, ...writtenRubricProperty }
+            : baseSchemaProperties,
+        required:
+          mode === 'written'
+            ? [
+                'verdict',
+                'scoreLabel',
+                'rubric',
+                'comprehensionCheck',
+                'strengths',
+                'corrections',
+                'improvements',
+                'correctedVersion',
+                'nextTip',
+              ]
+            : [
+                'verdict',
+                'scoreLabel',
+                'comprehensionCheck',
+                'strengths',
+                'corrections',
+                'improvements',
+                'correctedVersion',
+                'nextTip',
+              ],
       },
     };
 
@@ -265,10 +368,55 @@ async function createServer() {
         }
 
         const parsed = parseJsonResponse(rawOutput);
-        res.json({
+        // Compute exact weighted overall score server-side and enforce no full rewrite on written/mission
+        const payload: Record<string, unknown> = {
           ...parsed,
+          attemptNumber,
+          ...(previousScore !== undefined ? { previousScore } : {}),
           checkedAt: new Date().toISOString(),
-        });
+        };
+
+        if (mode === 'written' || mode === 'mission') {
+          payload.correctedVersion = '';
+        }
+
+        if (mode === 'written' && Array.isArray(parsed.rubric)) {
+          const weightsMap: Record<string, { label: string; weight: number }> = {
+            task: { label: 'Completing the task', weight: 25 },
+            grammar: { label: 'Grammar accuracy', weight: 25 },
+            vocabulary: { label: 'Vocabulary and expressions', weight: 20 },
+            coherence: { label: 'Coherence and organisation', weight: 20 },
+            spelling: { label: 'Spelling and agreement', weight: 10 },
+          };
+          const normalizedRubric = (parsed.rubric as Array<Record<string, unknown>>)
+            .filter((r) => typeof r?.key === 'string' && r.key in weightsMap)
+            .map((r) => {
+              const meta = weightsMap[r.key as string];
+              const rawScore = Number(r.score);
+              const score = Number.isFinite(rawScore)
+                ? Math.max(0, Math.min(100, Math.round(rawScore)))
+                : 0;
+              return {
+                key: r.key,
+                label: meta.label,
+                weight: meta.weight,
+                score,
+                comment: typeof r.comment === 'string' ? r.comment : '',
+              };
+            });
+
+          if (normalizedRubric.length > 0) {
+            const totalWeight = normalizedRubric.reduce((s, r) => s + r.weight, 0);
+            const weighted = normalizedRubric.reduce((s, r) => s + r.score * r.weight, 0);
+            const overallScore = totalWeight > 0 ? Math.round(weighted / totalWeight) : 0;
+            payload.rubric = normalizedRubric;
+            payload.overallScore = overallScore;
+            payload.verdict =
+              overallScore >= 82 ? 'excellent' : overallScore >= 60 ? 'good' : 'needs_work';
+          }
+        }
+
+        res.json(payload);
         return;
       } catch (err) {
         lastError = err;

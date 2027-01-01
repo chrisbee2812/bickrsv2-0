@@ -17,7 +17,10 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   QUIZ_GROUPS,
   type AlignedParagraph,
+  type BookAct,
+  type BookData,
   type BookIntroSection,
+  type CefrLevel,
   type Chapter,
   type ChapterAudio,
   type ChapterAudioTrack,
@@ -169,6 +172,41 @@ function normalizeIntroSections(sections: BookIntroSection[] | undefined): BookI
   }));
 }
 
+const VALID_LEVELS: readonly CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
+function sanitizeBookKey(bookKey: string): string {
+  const cleaned = bookKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return cleaned || 'book_default';
+}
+
+function sanitizeOptionalId(val?: string): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const cleaned = val.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return cleaned || undefined;
+}
+
+function normalizeActs(acts: BookAct[] | undefined): BookAct[] {
+  if (!Array.isArray(acts)) return [];
+  return acts
+    .filter((a) => a && typeof a === 'object' && typeof a.id === 'string' && a.id.trim().length > 0)
+    .slice(0, 50)
+    .map((a, idx) => {
+      const cleanId = a.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || `act_${idx + 1}`;
+      const num =
+        typeof a.number === 'number' && Number.isFinite(a.number) && a.number >= 1
+          ? Math.min(999, Math.floor(a.number))
+          : idx + 1;
+      const cleanTitle = String(a.title ?? '').trim().slice(0, 160) || `Act ${num}`;
+      const cleanSub = typeof a.subtitle === 'string' ? a.subtitle.trim().slice(0, 250) : '';
+      return {
+        id: cleanId,
+        number: num,
+        title: cleanTitle,
+        ...(cleanSub ? { subtitle: cleanSub } : {}),
+      };
+    });
+}
+
 function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
   return {
     ...exercises,
@@ -202,6 +240,14 @@ function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
           }))
         : [],
     },
+    usefulExpressions: (exercises.usefulExpressions || []).map((item) => ({
+      id: item.id,
+      french: String(item.french ?? ''),
+      english: String(item.english ?? ''),
+      ...(item.note ? { note: String(item.note) } : {}),
+      ...(item.example ? { example: String(item.example) } : {}),
+      ...(item.exampleTranslation ? { exampleTranslation: String(item.exampleTranslation) } : {}),
+    })),
     grammarLesson: (exercises.grammarLesson || []).map((topic) => ({
       id: topic.id,
       title: String(topic.title ?? ''),
@@ -231,19 +277,81 @@ function normalizeExercises(exercises: ChapterExercises): ChapterExercises {
       ...(Array.isArray(item.answers)
         ? { answers: item.answers.map((a) => String(a ?? '')) }
         : {}),
+      ...(Array.isArray(item.acceptedAlternatives)
+        ? {
+            acceptedAlternatives: item.acceptedAlternatives
+              .map((a) => String(a ?? '').trim())
+              .filter(Boolean),
+          }
+        : {}),
       ...(Array.isArray(item.options)
         ? { options: item.options.map((o) => String(o ?? '')) }
         : {}),
       ...(item.hint ? { hint: String(item.hint) } : {}),
+      ...(item.explanation ? { explanation: String(item.explanation) } : {}),
+      ...(item.grammarTopic ? { grammarTopic: String(item.grammarTopic) } : {}),
+      ...(item.difficulty ? { difficulty: item.difficulty } : {}),
     })),
     written: (exercises.written || []).map((item) => ({
       id: item.id,
+      ...(item.title ? { title: String(item.title) } : {}),
       prompt: String(item.prompt ?? ''),
+      ...(Array.isArray(item.consignes)
+        ? { consignes: item.consignes.map((c) => String(c ?? '').trim()).filter(Boolean) }
+        : {}),
       ...(item.guidance ? { guidance: String(item.guidance) } : {}),
       ...(typeof item.minWords === 'number' ? { minWords: item.minWords } : {}),
       ...(typeof item.maxWords === 'number' ? { maxWords: item.maxWords } : {}),
       ...(item.modelResponse ? { modelResponse: String(item.modelResponse) } : {}),
     })),
+    reviewPrevious: Array.isArray(exercises.reviewPrevious)
+      ? exercises.reviewPrevious.map((item) => ({
+          id: item.id,
+          ...(typeof item.sourceChapterNumber === 'number'
+            ? { sourceChapterNumber: item.sourceChapterNumber }
+            : {}),
+          ...(item.topic ? { topic: String(item.topic) } : {}),
+          style: item.style === 'multipleChoice' ? 'multipleChoice' : 'fillBlank',
+          question: String(item.question ?? ''),
+          ...(Array.isArray(item.options)
+            ? { options: item.options.map((o) => String(o ?? '')) }
+            : {}),
+          ...(typeof item.correctIndex === 'number'
+            ? { correctIndex: item.correctIndex }
+            : {}),
+          ...(item.answer !== undefined ? { answer: String(item.answer ?? '') } : {}),
+          ...(Array.isArray(item.acceptedAlternatives)
+            ? {
+                acceptedAlternatives: item.acceptedAlternatives
+                  .map((a) => String(a ?? '').trim())
+                  .filter(Boolean),
+              }
+            : {}),
+          ...(item.hint ? { hint: String(item.hint) } : {}),
+          ...(item.explanation ? { explanation: String(item.explanation) } : {}),
+        }))
+      : [],
+    ...(exercises.miniMission
+      ? {
+          miniMission: {
+            title: String(exercises.miniMission.title ?? ''),
+            scenario: String(exercises.miniMission.scenario ?? ''),
+            task: String(exercises.miniMission.task ?? ''),
+            ...(Array.isArray(exercises.miniMission.tips)
+              ? { tips: exercises.miniMission.tips.map((t) => String(t ?? '').trim()).filter(Boolean) }
+              : {}),
+            ...(typeof exercises.miniMission.minWords === 'number'
+              ? { minWords: exercises.miniMission.minWords }
+              : {}),
+            ...(typeof exercises.miniMission.maxWords === 'number'
+              ? { maxWords: exercises.miniMission.maxWords }
+              : {}),
+            ...(exercises.miniMission.exampleResponse
+              ? { exampleResponse: String(exercises.miniMission.exampleResponse) }
+              : {}),
+          },
+        }
+      : {}),
     afterArticle: exercises.afterArticle
       ? {
           title: String(exercises.afterArticle.title ?? ''),
@@ -355,7 +463,7 @@ export async function fetchPublishedChapters(): Promise<Chapter[]> {
     const q = query(
       collection(db, 'chapters'),
       where('isPublished', '==', true),
-      limit(100),
+      limit(250),
     );
     const snapshot = await getDocs(q);
     return snapshot.docs
@@ -373,17 +481,7 @@ export async function fetchPublishedChapters(): Promise<Chapter[]> {
   }
 }
 
-export async function fetchPublishedBooksData(): Promise<
-  Record<
-    string,
-    {
-      title: string;
-      courseId?: string;
-      introSections: BookIntroSection[];
-      appendixSections: BookIntroSection[];
-    }
-  >
-> {
+export async function fetchPublishedBooksData(): Promise<Record<string, BookData>> {
   const path = 'books';
   try {
     const q = query(
@@ -392,31 +490,25 @@ export async function fetchPublishedBooksData(): Promise<
       limit(60),
     );
     const snapshot = await getDocs(q);
-    const result: Record<
-      string,
-      {
-        title: string;
-        courseId?: string;
-        introSections: BookIntroSection[];
-        appendixSections: BookIntroSection[];
-      }
-    > = {};
+    const result: Record<string, BookData> = {};
     snapshot.docs.forEach((d) => {
-      const data = d.data() as {
-        bookKey?: string;
-        courseId?: string;
-        title?: string;
-        introSections?: BookIntroSection[];
-        appendixSections?: BookIntroSection[];
+      const data = d.data() as Partial<BookData>;
+      const key = typeof data.bookKey === 'string' && data.bookKey ? data.bookKey : d.id;
+      result[key] = {
+        bookKey: key,
+        title: typeof data.title === 'string' ? data.title : '',
+        ...(typeof data.subtitle === 'string' && data.subtitle.trim()
+          ? { subtitle: data.subtitle.trim() }
+          : {}),
+        ...(data.courseId ? { courseId: data.courseId } : {}),
+        ...(data.level && VALID_LEVELS.includes(data.level) ? { level: data.level } : {}),
+        ...(typeof data.order === 'number' && Number.isFinite(data.order)
+          ? { order: Math.max(0, Math.min(9999, Math.floor(data.order))) }
+          : {}),
+        acts: normalizeActs(data.acts),
+        introSections: normalizeIntroSections(data.introSections),
+        appendixSections: normalizeIntroSections(data.appendixSections),
       };
-      if (data.bookKey) {
-        result[data.bookKey] = {
-          title: typeof data.title === 'string' ? data.title : '',
-          ...(data.courseId ? { courseId: data.courseId } : {}),
-          introSections: normalizeIntroSections(data.introSections),
-          appendixSections: normalizeIntroSections(data.appendixSections),
-        };
-      }
     });
     return result;
   } catch (error) {
@@ -486,13 +578,18 @@ function sanitizeChapterPayload(userId: string, chapter: Chapter) {
     chapter.accessTier === 'free' || chapter.accessTier === 'paid'
       ? chapter.accessTier
       : undefined;
+  const cleanBookKey = chapter.bookKey ? sanitizeBookKey(chapter.bookKey) : undefined;
+  const cleanActId = sanitizeOptionalId(chapter.actId);
+  const cleanPart = chapter.part === 2 ? 2 : 1;
   return {
     ownerId: userId,
     courseId: sanitizeCourseId(chapter.courseId),
+    ...(cleanBookKey ? { bookKey: cleanBookKey } : {}),
+    ...(cleanActId ? { actId: cleanActId } : {}),
     title: chapter.title.trim().slice(0, 200),
     subtitle: (chapter.subtitle || '').trim().slice(0, 300),
     level: chapter.level,
-    part: chapter.part,
+    part: cleanPart as 1 | 2,
     chapterNumber: Math.max(1, Math.min(999, Math.floor(chapter.chapterNumber || 1))),
     frenchRawText: (chapter.frenchRawText || '').slice(0, 50000),
     englishRawText: (chapter.englishRawText || '').slice(0, 50000),
@@ -532,6 +629,8 @@ export async function saveUserChapter(
       } else {
         await updateDoc(ref, {
           courseId: payload.courseId,
+          bookKey: payload.bookKey ?? deleteField(),
+          actId: payload.actId ?? deleteField(),
           title: payload.title,
           subtitle: payload.subtitle,
           level: payload.level,
@@ -552,6 +651,8 @@ export async function saveUserChapter(
     return {
       ...chapter,
       ...payload,
+      bookKey: payload.bookKey,
+      actId: payload.actId,
       audio: payload.audio,
     };
   } catch (error) {
@@ -727,6 +828,95 @@ export async function saveBookAppendixSections(
     return normalizedSections;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveBookMetadata(
+  userId: string,
+  book: {
+    bookKey: string;
+    courseId?: string;
+    title: string;
+    subtitle?: string;
+    level?: CefrLevel;
+    order?: number;
+    acts?: BookAct[];
+    introSections?: BookIntroSection[];
+    appendixSections?: BookIntroSection[];
+  },
+): Promise<BookData> {
+  const cleanKey = sanitizeBookKey(book.bookKey);
+  const path = `books/${cleanKey}`;
+  const ref = doc(db, 'books', cleanKey);
+  const cleanCourseId = sanitizeCourseId(book.courseId);
+  const cleanTitle = book.title.trim().slice(0, 200);
+  const cleanSubtitle = (book.subtitle || '').trim().slice(0, 300);
+  const cleanLevel = book.level && VALID_LEVELS.includes(book.level) ? book.level : 'B1';
+  const cleanOrder =
+    typeof book.order === 'number' && Number.isFinite(book.order)
+      ? Math.max(0, Math.min(9999, Math.floor(book.order)))
+      : 100;
+  const cleanActs = normalizeActs(book.acts);
+  const cleanIntro = normalizeIntroSections(book.introSections);
+  const cleanAppendix = normalizeIntroSections(book.appendixSections);
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ownerId: userId,
+        bookKey: cleanKey,
+        courseId: cleanCourseId,
+        title: cleanTitle,
+        ...(cleanSubtitle ? { subtitle: cleanSubtitle } : {}),
+        level: cleanLevel,
+        order: cleanOrder,
+        acts: cleanActs,
+        introSections: cleanIntro,
+        appendixSections: cleanAppendix,
+        isPublished: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        courseId: cleanCourseId,
+        title: cleanTitle,
+        subtitle: cleanSubtitle ? cleanSubtitle : deleteField(),
+        level: cleanLevel,
+        order: cleanOrder,
+        acts: cleanActs,
+        isPublished: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      bookKey: cleanKey,
+      courseId: cleanCourseId,
+      title: cleanTitle,
+      ...(cleanSubtitle ? { subtitle: cleanSubtitle } : {}),
+      level: cleanLevel,
+      order: cleanOrder,
+      acts: cleanActs,
+      introSections: existing.exists()
+        ? normalizeIntroSections((existing.data() as Partial<BookData>).introSections)
+        : cleanIntro,
+      appendixSections: existing.exists()
+        ? normalizeIntroSections((existing.data() as Partial<BookData>).appendixSections)
+        : cleanAppendix,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBookMetadata(bookKey: string): Promise<void> {
+  const cleanKey = sanitizeBookKey(bookKey);
+  const path = `books/${cleanKey}`;
+  try {
+    await deleteDoc(doc(db, 'books', cleanKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

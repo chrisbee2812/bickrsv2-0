@@ -4,7 +4,9 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  Lightbulb,
   Loader2,
+  MessageSquare,
   RotateCcw,
   Save,
   Sparkles,
@@ -24,6 +26,7 @@ import {
 import {
   countWords,
   createDefaultQuizBlockData,
+  evaluateTypedFrenchAnswer,
   getBlankResponseKey,
   getExpectedBlankAnswers,
   getGrammarTopicBlocks,
@@ -31,6 +34,7 @@ import {
   resolveSectionGroup,
   resolveSectionTitles,
   splitSentenceBlanks,
+  type TypedAnswerResult,
 } from '../utils/textAlignment';
 import { checkFrenchWithAi } from '../services/aiChecker';
 import { AiFeedbackCard } from './AiFeedbackCard';
@@ -191,9 +195,15 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
   const [draggedCategoryWordId, setDraggedCategoryWordId] = useState<string | null>(null);
   const [dragOverCategory, setDragOverCategory] = useState<string | null>(null);
 
-  // AI check state for Réponds aux questions & Production écrite
+  // AI check state for Réponds aux questions, Production écrite & Une petite mission
   const [aiCheckingIds, setAiCheckingIds] = useState<Record<string, boolean>>({});
   const [aiErrors, setAiErrors] = useState<Record<string, string>>({});
+
+  // Progressive attempt tracking for typed Pratique & Révision items
+  const [practiceAttempts, setPracticeAttempts] = useState<Record<string, number>>({});
+  const [practiceFeedback, setPracticeFeedback] = useState<Record<string, TypedAnswerResult>>({});
+  const [reviewAttempts, setReviewAttempts] = useState<Record<string, number>>({});
+  const [reviewFeedback, setReviewFeedback] = useState<Record<string, TypedAnswerResult>>({});
 
   const [savingNotice, setSavingNotice] = useState<string | null>(null);
   const responsesRef = useRef<ChapterResponses>(responses);
@@ -207,6 +217,10 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     setAiCheckingIds({});
     setAiErrors({});
     setRevealedModels({});
+    setPracticeAttempts({});
+    setPracticeFeedback({});
+    setReviewAttempts({});
+    setReviewFeedback({});
   }, [chapter.id]);
 
   useEffect(() => {
@@ -326,6 +340,17 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     if (sectionKey === 'written') {
       delete nextResponses.writtenFeedback;
     }
+    if (sectionKey === 'miniMission') {
+      delete nextResponses.miniMissionFeedback;
+    }
+    if (sectionKey === 'grammarExercises') {
+      setPracticeAttempts({});
+      setPracticeFeedback({});
+    }
+    if (sectionKey === 'reviewPrevious') {
+      setReviewAttempts({});
+      setReviewFeedback({});
+    }
     const nextCompleted = completed.filter((k) => k !== sectionKey);
     setResponses(nextResponses);
     setCompleted(nextCompleted);
@@ -435,10 +460,17 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     if (!studentAnswer) {
       setAiErrors((prev) => ({
         ...prev,
-        [itemId]: 'Write your French paragraph first, then click Check with AI.',
+        [itemId]: 'Write your French text first, then click Check with AI.',
       }));
       return;
     }
+
+    const prevFeedback = responsesRef.current.writtenFeedback?.[itemId];
+    const nextAttempt = (prevFeedback?.attemptNumber || 0) + 1;
+    const prevScore = prevFeedback?.overallScore;
+    const chapterExpressions = chapter.exercises.usefulExpressions
+      .filter((e) => e.french.trim())
+      .map((e) => (e.english.trim() ? `${e.french} (${e.english})` : e.french));
 
     setAiErrors((prev) => {
       const next = { ...prev };
@@ -453,12 +485,16 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
         level: chapter.level,
         chapterTitle: chapter.title,
         chapterFrenchText: chapterFrenchContext,
-        questionOrPrompt: item.prompt.trim() || 'Guided French writing exercise',
+        chapterExpressions,
+        questionOrPrompt: [item.title, item.prompt].filter(Boolean).join(' — ') || 'Guided French writing exercise',
+        consignes: item.consignes,
         guidance: item.guidance,
         minWords: item.minWords,
         maxWords: item.maxWords,
         sampleOrModelAnswer: item.modelResponse,
         studentAnswer,
+        attemptNumber: nextAttempt,
+        previousScore: prevScore,
       });
 
       const latest = responsesRef.current;
@@ -484,6 +520,81 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
     } finally {
       setAiCheckingIds((prev) => ({ ...prev, [itemId]: false }));
     }
+  };
+
+  const handleCheckMiniMissionWithAi = async () => {
+    const mission = chapter.exercises.miniMission;
+    const studentAnswer = responsesRef.current.miniMission?.trim() || '';
+    const errKey = '__miniMission__';
+    if (!mission) return;
+    if (!studentAnswer) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [errKey]: 'Write your message in French first, then click Check with AI.',
+      }));
+      return;
+    }
+
+    const prevFeedback = responsesRef.current.miniMissionFeedback;
+    const nextAttempt = (prevFeedback?.attemptNumber || 0) + 1;
+
+    setAiErrors((prev) => {
+      const next = { ...prev };
+      delete next[errKey];
+      return next;
+    });
+    setAiCheckingIds((prev) => ({ ...prev, [errKey]: true }));
+
+    try {
+      const feedback: AiFrenchFeedback = await checkFrenchWithAi({
+        mode: 'mission',
+        level: chapter.level,
+        chapterTitle: chapter.title,
+        chapterFrenchText: chapterFrenchContext,
+        questionOrPrompt: [mission.title, mission.scenario, mission.task].filter(Boolean).join('\n'),
+        consignes: mission.tips,
+        minWords: mission.minWords,
+        maxWords: mission.maxWords,
+        sampleOrModelAnswer: mission.exampleResponse,
+        studentAnswer,
+        attemptNumber: nextAttempt,
+      });
+
+      const latest = responsesRef.current;
+      const nextResponses: ChapterResponses = {
+        ...latest,
+        miniMissionFeedback: feedback,
+      };
+      setResponses(nextResponses);
+      try {
+        await markChecked('miniMission', nextResponses);
+      } catch {
+        // Keep AI feedback visible even if cloud progress sync fails
+      }
+    } catch (err) {
+      setAiErrors((prev) => ({
+        ...prev,
+        [errKey]:
+          err instanceof Error ? err.message : 'Unable to check your mission message right now.',
+      }));
+    } finally {
+      setAiCheckingIds((prev) => ({ ...prev, [errKey]: false }));
+    }
+  };
+
+  const recordTopicAccuracy = (topicName: string | undefined, isCorrect: boolean) => {
+    const clean = topicName?.trim();
+    if (!clean) return null;
+    const prevStats = responsesRef.current.grammarTopicStats || {};
+    const curr = prevStats[clean] || { correct: 0, attempts: 0 };
+    return {
+      ...prevStats,
+      [clean]: {
+        correct: curr.correct + (isCorrect ? 1 : 0),
+        attempts: curr.attempts + 1,
+        lastPracticedAt: new Date().toISOString(),
+      },
+    };
   };
 
   const totalEnabledCount = enabledSections.length + enabledCustomBlocks.length;
@@ -1000,35 +1111,38 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                     </span>
                                     {item.question}
                                   </p>
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                    {item.options.map((opt, optIdx) => {
-                                      const isSelected = picked === optIdx;
-                                      return (
-                                        <button
-                                          key={optIdx}
-                                          type="button"
-                                          onClick={() =>
-                                            setResponses((prev) => ({
-                                              ...prev,
-                                              choixMultiple: {
-                                                ...prev.choixMultiple,
-                                                [item.id]: optIdx,
-                                              },
-                                            }))
-                                          }
-                                          className={`px-3.5 py-2.5 text-left text-xs font-medium rounded-lg border transition-colors ${
-                                            isSelected
-                                              ? 'bg-blue-700 text-white border-blue-700'
-                                              : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
-                                          }`}
-                                        >
-                                          <span className="font-mono opacity-75 mr-1.5">
-                                            {String.fromCharCode(65 + optIdx)}.
-                                          </span>
-                                          {opt}
-                                        </button>
-                                      );
-                                    })}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    {item.options
+                                      .map((opt, optIdx) => ({ opt, optIdx }))
+                                      .filter(({ opt }) => opt.trim().length > 0)
+                                      .map(({ opt, optIdx }) => {
+                                        const isSelected = picked === optIdx;
+                                        return (
+                                          <button
+                                            key={optIdx}
+                                            type="button"
+                                            onClick={() =>
+                                              setResponses((prev) => ({
+                                                ...prev,
+                                                choixMultiple: {
+                                                  ...prev.choixMultiple,
+                                                  [item.id]: optIdx,
+                                                },
+                                              }))
+                                            }
+                                            className={`px-3.5 py-2.5 text-left text-xs font-medium rounded-lg border transition-colors ${
+                                              isSelected
+                                                ? 'bg-blue-700 text-white border-blue-700'
+                                                : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                                            }`}
+                                          >
+                                            <span className="font-mono opacity-75 mr-1.5">
+                                              {String.fromCharCode(65 + optIdx)}.
+                                            </span>
+                                            {opt}
+                                          </button>
+                                        );
+                                      })}
                                   </div>
                                   {isChecked && (
                                     <div
@@ -1971,21 +2085,37 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                   : 'Hide Translations to Study'}
                               </button>
                             </div>
-                            <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-lg overflow-hidden">
+                            <div className="divide-y divide-zinc-100 border border-zinc-200 rounded-xl overflow-hidden">
                               {chapter.exercises.usefulExpressions.map((exp) => (
-                                <div
-                                  key={exp.id}
-                                  className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-2 items-baseline bg-white"
-                                >
-                                  <div className="sm:col-span-4 font-serif text-base font-medium text-zinc-900">
-                                    {exp.french}
+                                <div key={exp.id} className="p-4 space-y-2 bg-white">
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-baseline">
+                                    <div className="sm:col-span-4 font-serif text-base font-semibold text-zinc-900">
+                                      {exp.french}
+                                    </div>
+                                    <div className="sm:col-span-4 text-sm text-blue-800 font-medium">
+                                      {hideExpressionsEn ? '••••••' : exp.english}
+                                    </div>
+                                    <div className="sm:col-span-4 text-xs text-zinc-600 leading-relaxed">
+                                      {exp.note ? <RichInlineText text={exp.note} /> : ''}
+                                    </div>
                                   </div>
-                                  <div className="sm:col-span-4 text-sm text-blue-800 font-medium">
-                                    {hideExpressionsEn ? '••••••' : exp.english}
-                                  </div>
-                                  <div className="sm:col-span-4 text-xs text-zinc-600 leading-relaxed">
-                                    {exp.note ? <RichInlineText text={exp.note} /> : ''}
-                                  </div>
+                                  {exp.example && exp.example.trim().length > 0 && (
+                                    <div className="px-3 py-2 bg-[#FAF9F6] border border-zinc-200/70 rounded-lg space-y-0.5">
+                                      <div className="text-[10px] font-mono uppercase tracking-wide text-zinc-400">
+                                        Example
+                                      </div>
+                                      <p className="font-serif text-sm text-zinc-900">
+                                        <RichInlineText text={exp.example} />
+                                      </p>
+                                      {!hideExpressionsEn &&
+                                        exp.exampleTranslation &&
+                                        exp.exampleTranslation.trim().length > 0 && (
+                                          <p className="text-xs text-zinc-600">
+                                            {exp.exampleTranslation}
+                                          </p>
+                                        )}
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>
@@ -2050,7 +2180,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                       </div>
                     )}
 
-                    {/* 4B. PRATIQUE (Fill-in-the-blank default + flexible styles) */}
+                    {/* 4B. PRATIQUE (Smart typed-answer checking: hint on 1st wrong attempt, reveal on 2nd) */}
                     {sec.key === 'grammarExercises' && (
                       <div className="space-y-4">
                         {chapter.exercises.grammarExercises.length === 0 ? (
@@ -2061,12 +2191,166 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                           <>
                             {chapter.exercises.grammarExercises.map((item, i) => {
                               const style = item.style || 'fillBlank';
+                              const attempts = practiceAttempts[item.id] || 0;
+                              const result = practiceFeedback[item.id];
+                              const revealAnswer =
+                                result === 'correct' ||
+                                (attempts >= 2 && result && result !== 'empty');
+
+                              const metaTags = (item.grammarTopic || item.difficulty) && (
+                                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                  {item.grammarTopic && (
+                                    <span className="font-mono text-zinc-500">
+                                      {item.grammarTopic}
+                                    </span>
+                                  )}
+                                  {item.difficulty && (
+                                    <span
+                                      className={`font-medium capitalize ${
+                                        item.difficulty === 'easy'
+                                          ? 'text-emerald-700'
+                                          : item.difficulty === 'hard'
+                                            ? 'text-amber-700'
+                                            : 'text-zinc-500'
+                                      }`}
+                                    >
+                                      · {item.difficulty}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+
+                              const checkSingleTypedItem = () => {
+                                let evalResult: TypedAnswerResult = 'empty';
+                                if (style === 'rewrite' || style === 'multipleChoice') {
+                                  const val = responsesRef.current.grammarExercises?.[item.id] || '';
+                                  evalResult = evaluateTypedFrenchAnswer(
+                                    val,
+                                    item.answer,
+                                    item.acceptedAlternatives || [],
+                                  );
+                                } else {
+                                  const expList = getExpectedBlankAnswers(
+                                    item.sentenceWithBlank,
+                                    item.answer,
+                                    item.answers,
+                                  );
+                                  const results = expList.map((expAns, bIdx) => {
+                                    const blankKey = getBlankResponseKey(item.id, bIdx);
+                                    const val = responsesRef.current.grammarExercises?.[blankKey] || '';
+                                    return evaluateTypedFrenchAnswer(
+                                      val,
+                                      expAns,
+                                      bIdx === 0 ? item.acceptedAlternatives || [] : [],
+                                    );
+                                  });
+                                  if (results.every((r) => r === 'correct')) evalResult = 'correct';
+                                  else if (results.every((r) => r === 'empty')) evalResult = 'empty';
+                                  else if (results.some((r) => r === 'grammar')) evalResult = 'grammar';
+                                  else if (results.some((r) => r === 'accent')) evalResult = 'accent';
+                                  else evalResult = 'typo';
+                                }
+
+                                if (evalResult === 'empty') {
+                                  setPracticeFeedback((prev) => ({ ...prev, [item.id]: 'empty' }));
+                                  return;
+                                }
+
+                                const nextAttempts = evalResult === 'correct' ? attempts + 1 : attempts + 1;
+                                setPracticeAttempts((prev) => ({ ...prev, [item.id]: nextAttempts }));
+                                setPracticeFeedback((prev) => ({ ...prev, [item.id]: evalResult }));
+
+                                const nextStats = recordTopicAccuracy(
+                                  item.grammarTopic,
+                                  evalResult === 'correct',
+                                );
+                                if (nextStats) {
+                                  const nextResp: ChapterResponses = {
+                                    ...responsesRef.current,
+                                    grammarTopicStats: nextStats,
+                                  };
+                                  setResponses(nextResp);
+                                  persistProgress(nextResp, completedRef.current).catch(() => {});
+                                }
+                              };
+
+                              const renderSmartFeedback = (expectedDisplay: string) => {
+                                if (!result) return null;
+                                if (result === 'empty') {
+                                  return (
+                                    <p className="text-xs text-zinc-500">
+                                      Type your answer first, then click Check.
+                                    </p>
+                                  );
+                                }
+                                if (result === 'correct') {
+                                  return (
+                                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg space-y-1 text-xs">
+                                      <div className="flex items-center gap-1.5 font-semibold text-emerald-800">
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                        <span>Correct !</span>
+                                      </div>
+                                      {item.explanation && (
+                                        <p className="text-emerald-900/80 leading-relaxed">
+                                          {item.explanation}
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                }
+
+                                const isMinor = result === 'accent' || result === 'typo';
+                                const statusText =
+                                  result === 'accent'
+                                    ? 'Minor accent error — check your French accents (é, è, ê, ç...).'
+                                    : result === 'typo'
+                                      ? 'Minor typing error — double-check your spelling.'
+                                      : 'Check the grammar — review the tense, conjugation, or agreement.';
+
+                                if (!revealAnswer) {
+                                  return (
+                                    <div
+                                      className={`p-2.5 rounded-lg border space-y-1 text-xs ${
+                                        isMinor
+                                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                          : 'bg-red-50/70 border-red-200 text-red-900'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-1.5 font-semibold">
+                                        <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{statusText}</span>
+                                      </div>
+                                      <p className="text-[11px] opacity-90">
+                                        {item.hint
+                                          ? `Hint: ${item.hint}`
+                                          : 'Try once more before revealing the answer.'}
+                                      </p>
+                                    </div>
+                                  );
+                                }
+
+                                return (
+                                  <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg space-y-1 text-xs text-red-900">
+                                    <div className="flex items-center gap-1.5 font-semibold">
+                                      <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Expected answer: {expectedDisplay}</span>
+                                    </div>
+                                    {item.acceptedAlternatives && item.acceptedAlternatives.length > 0 && (
+                                      <p className="text-[11px] text-red-800/80">
+                                        Also accepted: {item.acceptedAlternatives.join(', ')}
+                                      </p>
+                                    )}
+                                    {item.explanation && (
+                                      <p className="text-zinc-700 leading-relaxed">
+                                        {item.explanation}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              };
 
                               if (style === 'multipleChoice') {
                                 const val = responses.grammarExercises?.[item.id] || '';
-                                const correct =
-                                  normalizeFrenchAnswer(val) ===
-                                  normalizeFrenchAnswer(item.answer);
                                 const parts = splitSentenceBlanks(item.sentenceWithBlank);
 
                                 return (
@@ -2074,6 +2358,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                     key={item.id}
                                     className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
                                   >
+                                    {metaTags}
                                     <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5">
                                       <span className="font-mono text-xs text-zinc-400 mr-1">
                                         {i + 1}.
@@ -2084,15 +2369,20 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                           <button
                                             key={opt}
                                             type="button"
-                                            onClick={() =>
+                                            onClick={() => {
                                               setResponses((prev) => ({
                                                 ...prev,
                                                 grammarExercises: {
                                                   ...prev.grammarExercises,
                                                   [item.id]: opt,
                                                 },
-                                              }))
-                                            }
+                                              }));
+                                              setPracticeFeedback((prev) => {
+                                                const next = { ...prev };
+                                                delete next[item.id];
+                                                return next;
+                                              });
+                                            }}
                                             className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                                               val === opt
                                                 ? 'bg-blue-700 text-white'
@@ -2104,45 +2394,27 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                         ))}
                                       </span>
                                       <span>{parts.slice(1).join('___')}</span>
-                                      {item.hint && (
-                                        <span className="text-xs text-zinc-500 ml-1">
-                                          ({item.hint})
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isChecked && (
-                                      <div
-                                        className={`flex items-center gap-1.5 text-xs font-medium ${
-                                          correct ? 'text-emerald-700' : 'text-red-700'
-                                        }`}
+                                      <button
+                                        type="button"
+                                        onClick={checkSingleTypedItem}
+                                        className="ml-auto px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md"
                                       >
-                                        {correct ? (
-                                          <>
-                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                            <span>Correct</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <XCircle className="w-3.5 h-3.5" />
-                                            <span>Expected: {item.answer}</span>
-                                          </>
-                                        )}
-                                      </div>
-                                    )}
+                                        {attempts >= 1 && result !== 'correct' ? 'Try again' : 'Check'}
+                                      </button>
+                                    </div>
+                                    {renderSmartFeedback(item.answer)}
                                   </div>
                                 );
                               }
 
                               if (style === 'rewrite') {
                                 const val = responses.grammarExercises?.[item.id] || '';
-                                const correct =
-                                  normalizeFrenchAnswer(val) ===
-                                  normalizeFrenchAnswer(item.answer);
                                 return (
                                   <div
                                     key={item.id}
                                     className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
                                   >
+                                    {metaTags}
                                     <div className="text-sm text-zinc-900">
                                       <span className="font-mono text-xs text-zinc-400 mr-2">
                                         {i + 1}.
@@ -2150,46 +2422,45 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       <span className="font-medium">
                                         {item.sentenceWithBlank}
                                       </span>
-                                      {item.hint && (
-                                        <span className="text-xs text-zinc-500 ml-2">
-                                          ({item.hint})
-                                        </span>
-                                      )}
                                     </div>
-                                    <input
-                                      type="text"
-                                      value={val}
-                                      onChange={(e) =>
-                                        setResponses((prev) => ({
-                                          ...prev,
-                                          grammarExercises: {
-                                            ...prev.grammarExercises,
-                                            [item.id]: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                      placeholder="Écrivez votre réponse..."
-                                      className="w-full px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
-                                    />
-                                    {isChecked && (
-                                      <div
-                                        className={`flex items-center gap-1.5 text-xs font-medium ${
-                                          correct ? 'text-emerald-700' : 'text-red-700'
-                                        }`}
+                                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                                      <input
+                                        type="text"
+                                        value={val}
+                                        onChange={(e) => {
+                                          setResponses((prev) => ({
+                                            ...prev,
+                                            grammarExercises: {
+                                              ...prev.grammarExercises,
+                                              [item.id]: e.target.value,
+                                            },
+                                          }));
+                                          if (practiceFeedback[item.id] && practiceFeedback[item.id] !== 'correct') {
+                                            setPracticeFeedback((prev) => {
+                                              const next = { ...prev };
+                                              delete next[item.id];
+                                              return next;
+                                            });
+                                          }
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            checkSingleTypedItem();
+                                          }
+                                        }}
+                                        placeholder="Écrivez votre réponse..."
+                                        className="flex-1 min-w-50 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={checkSingleTypedItem}
+                                        className="px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg shrink-0"
                                       >
-                                        {correct ? (
-                                          <>
-                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                            <span>Correct</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <XCircle className="w-3.5 h-3.5" />
-                                            <span>Expected: {item.answer}</span>
-                                          </>
-                                        )}
-                                      </div>
-                                    )}
+                                        {attempts >= 1 && result !== 'correct' ? 'Try again' : 'Check'}
+                                      </button>
+                                    </div>
+                                    {renderSmartFeedback(item.answer)}
                                   </div>
                                 );
                               }
@@ -2201,21 +2472,13 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                 item.answer,
                                 item.answers,
                               );
-                              const blankCorrectness = expectedAnswers.map((expAns, bIdx) => {
-                                const blankKey = getBlankResponseKey(item.id, bIdx);
-                                const val = responses.grammarExercises?.[blankKey] || '';
-                                return (
-                                  normalizeFrenchAnswer(val) ===
-                                  normalizeFrenchAnswer(expAns)
-                                );
-                              });
-                              const allCorrect = blankCorrectness.every(Boolean);
 
                               return (
                                 <div
                                   key={item.id}
-                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2"
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
                                 >
+                                  {metaTags}
                                   <div className="text-sm text-zinc-900 flex flex-wrap items-center gap-1.5">
                                     <span className="font-mono text-xs text-zinc-400 mr-1">
                                       {i + 1}.
@@ -2232,57 +2495,120 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                           <input
                                             type="text"
                                             value={val}
-                                            onChange={(e) =>
+                                            onChange={(e) => {
                                               setResponses((prev) => ({
                                                 ...prev,
                                                 grammarExercises: {
                                                   ...prev.grammarExercises,
                                                   [blankKey]: e.target.value,
                                                 },
-                                              }))
-                                            }
+                                              }));
+                                              if (practiceFeedback[item.id] && practiceFeedback[item.id] !== 'correct') {
+                                                setPracticeFeedback((prev) => {
+                                                  const next = { ...prev };
+                                                  delete next[item.id];
+                                                  return next;
+                                                });
+                                              }
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                checkSingleTypedItem();
+                                              }
+                                            }}
                                             placeholder="..."
-                                            className="w-36 px-2.5 py-1 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 border border-blue-300 rounded bg-blue-50/20 focus:outline-none focus:border-blue-600"
+                                            className="w-40 px-2.5 py-1 text-sm font-medium text-zinc-900 placeholder:text-zinc-500 border border-zinc-300 rounded-md bg-white focus:outline-none focus:border-blue-600"
                                           />
                                         </React.Fragment>
                                       );
                                     })}
-                                    {item.hint && (
-                                      <span className="text-xs text-zinc-500 ml-1">
-                                        ({item.hint})
-                                      </span>
-                                    )}
-                                  </div>
-                                  {isChecked && (
-                                    <div
-                                      className={`flex items-center gap-1.5 text-xs font-medium ${
-                                        allCorrect ? 'text-emerald-700' : 'text-red-700'
-                                      }`}
+                                    <button
+                                      type="button"
+                                      onClick={checkSingleTypedItem}
+                                      className="ml-auto px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md shrink-0"
                                     >
-                                      {allCorrect ? (
-                                        <>
-                                          <CheckCircle2 className="w-3.5 h-3.5" />
-                                          <span>Correct</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <XCircle className="w-3.5 h-3.5" />
-                                          <span>
-                                            Expected: {expectedAnswers.join(' / ')}
-                                          </span>
-                                        </>
-                                      )}
-                                    </div>
-                                  )}
+                                      {attempts >= 1 && result !== 'correct' ? 'Try again' : 'Check'}
+                                    </button>
+                                  </div>
+                                  {renderSmartFeedback(expectedAnswers.join(' / '))}
                                 </div>
                               );
                             })}
                             <button
                               type="button"
-                              onClick={() => markChecked('grammarExercises')}
+                              onClick={() => {
+                                const nextFeedback: Record<string, TypedAnswerResult> = {
+                                  ...practiceFeedback,
+                                };
+                                const nextAttempts: Record<string, number> = {
+                                  ...practiceAttempts,
+                                };
+                                let nextStats = responsesRef.current.grammarTopicStats;
+                                for (const item of chapter.exercises.grammarExercises) {
+                                  if (nextFeedback[item.id] === 'correct') continue;
+                                  const style = item.style || 'fillBlank';
+                                  let evalResult: TypedAnswerResult = 'empty';
+                                  if (style === 'rewrite' || style === 'multipleChoice') {
+                                    const val = responsesRef.current.grammarExercises?.[item.id] || '';
+                                    evalResult = evaluateTypedFrenchAnswer(
+                                      val,
+                                      item.answer,
+                                      item.acceptedAlternatives || [],
+                                    );
+                                  } else {
+                                    const expList = getExpectedBlankAnswers(
+                                      item.sentenceWithBlank,
+                                      item.answer,
+                                      item.answers,
+                                    );
+                                    const resList = expList.map((expAns, bIdx) => {
+                                      const bk = getBlankResponseKey(item.id, bIdx);
+                                      const val = responsesRef.current.grammarExercises?.[bk] || '';
+                                      return evaluateTypedFrenchAnswer(
+                                        val,
+                                        expAns,
+                                        bIdx === 0 ? item.acceptedAlternatives || [] : [],
+                                      );
+                                    });
+                                    if (resList.every((r) => r === 'correct')) evalResult = 'correct';
+                                    else if (resList.every((r) => r === 'empty')) evalResult = 'empty';
+                                    else if (resList.some((r) => r === 'grammar')) evalResult = 'grammar';
+                                    else if (resList.some((r) => r === 'accent')) evalResult = 'accent';
+                                    else evalResult = 'typo';
+                                  }
+                                  if (evalResult !== 'empty') {
+                                    nextAttempts[item.id] = (nextAttempts[item.id] || 0) + 1;
+                                    nextFeedback[item.id] = evalResult;
+                                    if (item.grammarTopic?.trim()) {
+                                      const clean = item.grammarTopic.trim();
+                                      const curr = (nextStats || {})[clean] || {
+                                        correct: 0,
+                                        attempts: 0,
+                                      };
+                                      nextStats = {
+                                        ...(nextStats || {}),
+                                        [clean]: {
+                                          correct: curr.correct + (evalResult === 'correct' ? 1 : 0),
+                                          attempts: curr.attempts + 1,
+                                          lastPracticedAt: new Date().toISOString(),
+                                        },
+                                      };
+                                    }
+                                  }
+                                }
+                                setPracticeAttempts(nextAttempts);
+                                setPracticeFeedback(nextFeedback);
+                                const nextResp: ChapterResponses = {
+                                  ...responsesRef.current,
+                                  ...(nextStats ? { grammarTopicStats: nextStats } : {}),
+                                };
+                                setResponses(nextResp);
+                                markChecked('grammarExercises', nextResp);
+                              }}
                               className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
                             >
-                              Check Pratique
+                              Check All Answers
                             </button>
                           </>
                         )}
@@ -2457,7 +2783,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                       </div>
                     )}
 
-                    {/* 5. PRODUCTION ECRITE (AI-Checked) */}
+                    {/* 5. PRODUCTION ECRITE (5-Criterion Weighted AI Assessment — No Full Rewrite) */}
                     {sec.key === 'written' && (
                       <div className="space-y-5">
                         {chapter.exercises.written.length === 0 ? (
@@ -2469,7 +2795,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                             {chapter.exercises.written.map((item, i) => {
                               const val = responses.written?.[item.id] || '';
                               const wc = countWords(val);
-                              const minW = item.minWords || 20;
+                              const minW = item.minWords || 60;
                               const maxW = item.maxWords;
                               const showModel = !!revealedModels[item.id];
                               const aiFeedback = responses.writtenFeedback?.[item.id];
@@ -2480,33 +2806,60 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                 ? `${wc} / ${minW}–${maxW} words`
                                 : `${wc} / ${minW}+ words`;
 
+                              const inRange =
+                                maxW !== undefined ? wc >= minW && wc <= maxW : wc >= minW;
+
                               return (
                                 <div
                                   key={item.id}
-                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-3"
+                                  className="p-5 border border-zinc-200 rounded-xl space-y-3.5 bg-white"
                                 >
                                   <div className="flex flex-wrap items-start justify-between gap-2">
-                                    <p className="text-sm font-medium text-zinc-900">
-                                      <span className="font-mono text-xs text-zinc-400 mr-2">
-                                        Exercice {i + 1}.
-                                      </span>
-                                      {item.prompt}
-                                    </p>
+                                    <div className="space-y-1 flex-1 min-w-50">
+                                      <div className="text-xs font-mono text-blue-700">
+                                        {chapter.exercises.written.length > 1
+                                          ? `Exercice ${i + 1}`
+                                          : 'Production écrite'}
+                                      </div>
+                                      {item.title && (
+                                        <h5 className="font-serif text-lg font-semibold text-zinc-900">
+                                          Sujet : {item.title}
+                                        </h5>
+                                      )}
+                                      <p className="text-sm text-zinc-800 leading-relaxed whitespace-pre-line">
+                                        {item.prompt}
+                                      </p>
+                                    </div>
                                     <span
-                                      className={`text-xs font-mono tabular-nums shrink-0 ${
-                                        wc >= minW ? 'text-emerald-700' : 'text-zinc-500'
+                                      className={`text-xs font-mono tabular-nums shrink-0 px-2 py-0.5 rounded-md border ${
+                                        inRange
+                                          ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                                          : 'text-zinc-600 bg-zinc-50 border-zinc-200'
                                       }`}
                                     >
                                       {targetLabel}
                                     </span>
                                   </div>
 
+                                  {item.consignes && item.consignes.length > 0 && (
+                                    <div className="px-3.5 py-2.5 bg-[#FAF9F6] border border-zinc-200/80 rounded-lg space-y-1">
+                                      <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                                        Consignes
+                                      </div>
+                                      <ul className="list-disc pl-4 space-y-0.5 text-xs text-zinc-700">
+                                        {item.consignes.map((c, ci) => (
+                                          <li key={ci}>{c}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
                                   {item.guidance && (
                                     <p className="text-xs text-zinc-500">{item.guidance}</p>
                                   )}
 
                                   <textarea
-                                    rows={4}
+                                    rows={6}
                                     value={val}
                                     onChange={(e) =>
                                       setResponses((prev) => ({
@@ -2515,7 +2868,7 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       }))
                                     }
                                     placeholder="Rédigez votre texte en français ici..."
-                                    className="w-full px-3.5 py-2.5 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600"
+                                    className="w-full px-3.5 py-2.5 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
                                   />
 
                                   <div className="flex flex-wrap items-center gap-2">
@@ -2523,14 +2876,18 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                       type="button"
                                       disabled={isChecking}
                                       onClick={() => handleCheckWrittenItemWithAi(item.id)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors"
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors"
                                     >
                                       {isChecking ? (
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                       ) : (
                                         <Sparkles className="w-3.5 h-3.5" />
                                       )}
-                                      {isChecking ? 'Checking...' : 'Check with AI'}
+                                      {isChecking
+                                        ? 'Evaluating...'
+                                        : aiFeedback
+                                          ? 'Revise & Resubmit'
+                                          : 'Check with AI'}
                                     </button>
 
                                     {item.modelResponse && (
@@ -2555,7 +2912,9 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                                     </div>
                                   )}
 
-                                  {aiFeedback && <AiFeedbackCard feedback={aiFeedback} />}
+                                  {aiFeedback && (
+                                    <AiFeedbackCard feedback={aiFeedback} hideFullRewrite />
+                                  )}
 
                                   {showModel && item.modelResponse && (
                                     <div className="mt-2 p-3 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-zinc-700 whitespace-pre-line">
@@ -2574,9 +2933,375 @@ export const ChapterQuiz: React.FC<ChapterQuizProps> = ({
                               }
                               className="px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
                             >
-                              Save Written Exercises
+                              Save Draft
                             </button>
                           </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 5B. RÉVISION DES CHAPITRES PRÉCÉDENTS (Spaced retrieval) */}
+                    {sec.key === 'reviewPrevious' && (
+                      <div className="space-y-4">
+                        {(!chapter.exercises.reviewPrevious ||
+                          chapter.exercises.reviewPrevious.length === 0) ? (
+                          <p className="text-xs text-zinc-500">
+                            No review questions added yet.
+                          </p>
+                        ) : (
+                          <>
+                            {chapter.exercises.reviewPrevious.map((item, i) => {
+                              const style = item.style || 'fillBlank';
+                              const val = responses.reviewPrevious?.[item.id] || '';
+                              const attempts = reviewAttempts[item.id] || 0;
+                              const result = reviewFeedback[item.id];
+                              const reveal =
+                                result === 'correct' ||
+                                (attempts >= 2 && result && result !== 'empty');
+
+                              const checkReviewItem = (overrideChoice?: number) => {
+                                if (style === 'multipleChoice') {
+                                  const pickedIdx =
+                                    overrideChoice !== undefined
+                                      ? overrideChoice
+                                      : val !== ''
+                                        ? Number(val)
+                                        : NaN;
+                                  if (Number.isNaN(pickedIdx)) {
+                                    setReviewFeedback((prev) => ({ ...prev, [item.id]: 'empty' }));
+                                    return;
+                                  }
+                                  const isOk = pickedIdx === (item.correctIndex ?? 0);
+                                  const evalRes: TypedAnswerResult = isOk ? 'correct' : 'grammar';
+                                  setReviewAttempts((prev) => ({ ...prev, [item.id]: attempts + 1 }));
+                                  setReviewFeedback((prev) => ({ ...prev, [item.id]: evalRes }));
+                                  const nextStats = recordTopicAccuracy(item.topic, isOk);
+                                  if (nextStats) {
+                                    const nextResp = {
+                                      ...responsesRef.current,
+                                      grammarTopicStats: nextStats,
+                                    };
+                                    setResponses(nextResp);
+                                    persistProgress(nextResp, completedRef.current).catch(() => {});
+                                  }
+                                  return;
+                                }
+
+                                const evalRes = evaluateTypedFrenchAnswer(
+                                  val,
+                                  item.answer || '',
+                                  item.acceptedAlternatives || [],
+                                );
+                                if (evalRes === 'empty') {
+                                  setReviewFeedback((prev) => ({ ...prev, [item.id]: 'empty' }));
+                                  return;
+                                }
+                                setReviewAttempts((prev) => ({ ...prev, [item.id]: attempts + 1 }));
+                                setReviewFeedback((prev) => ({ ...prev, [item.id]: evalRes }));
+                                const nextStats = recordTopicAccuracy(
+                                  item.topic,
+                                  evalRes === 'correct',
+                                );
+                                if (nextStats) {
+                                  const nextResp = {
+                                    ...responsesRef.current,
+                                    grammarTopicStats: nextStats,
+                                  };
+                                  setResponses(nextResp);
+                                  persistProgress(nextResp, completedRef.current).catch(() => {});
+                                }
+                              };
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="p-4 border border-zinc-200/80 rounded-lg space-y-2.5"
+                                >
+                                  {(item.sourceChapterNumber || item.topic) && (
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-zinc-500">
+                                      {item.sourceChapterNumber && (
+                                        <span>Ch. {item.sourceChapterNumber}</span>
+                                      )}
+                                      {item.sourceChapterNumber && item.topic && <span>·</span>}
+                                      {item.topic && <span>{item.topic}</span>}
+                                    </div>
+                                  )}
+                                  <p className="text-sm font-medium text-zinc-900">
+                                    <span className="font-mono text-xs text-zinc-400 mr-2">
+                                      {i + 1}.
+                                    </span>
+                                    {item.question}
+                                  </p>
+
+                                  {style === 'multipleChoice' ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      {(item.options || [])
+                                        .map((opt, optIdx) => ({ opt, optIdx }))
+                                        .filter(({ opt }) => opt.trim().length > 0)
+                                        .map(({ opt, optIdx }) => {
+                                          const isSelected = val === String(optIdx);
+                                          return (
+                                            <button
+                                              key={optIdx}
+                                              type="button"
+                                              onClick={() => {
+                                                setResponses((prev) => ({
+                                                  ...prev,
+                                                  reviewPrevious: {
+                                                    ...prev.reviewPrevious,
+                                                    [item.id]: String(optIdx),
+                                                  },
+                                                }));
+                                                checkReviewItem(optIdx);
+                                              }}
+                                              className={`px-3 py-2 text-left text-xs font-medium rounded-lg border transition-colors ${
+                                                isSelected
+                                                  ? 'bg-blue-700 text-white border-blue-700'
+                                                  : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                                              }`}
+                                            >
+                                              <span className="font-mono opacity-75 mr-1.5">
+                                                {String.fromCharCode(65 + optIdx)}.
+                                              </span>
+                                              {opt}
+                                            </button>
+                                          );
+                                        })}
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                                      <input
+                                        type="text"
+                                        value={val}
+                                        onChange={(e) => {
+                                          setResponses((prev) => ({
+                                            ...prev,
+                                            reviewPrevious: {
+                                              ...prev.reviewPrevious,
+                                              [item.id]: e.target.value,
+                                            },
+                                          }));
+                                          if (reviewFeedback[item.id] && reviewFeedback[item.id] !== 'correct') {
+                                            setReviewFeedback((prev) => {
+                                              const next = { ...prev };
+                                              delete next[item.id];
+                                              return next;
+                                            });
+                                          }
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            checkReviewItem();
+                                          }
+                                        }}
+                                        placeholder="Votre réponse..."
+                                        className="flex-1 min-w-50 px-3 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => checkReviewItem()}
+                                        className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg shrink-0"
+                                      >
+                                        {attempts >= 1 && result !== 'correct' ? 'Try again' : 'Check'}
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {result && result !== 'empty' && (
+                                    result === 'correct' ? (
+                                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-1">
+                                        <div className="flex items-center gap-1.5 font-semibold">
+                                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Correct !</span>
+                                        </div>
+                                        {item.explanation && <p>{item.explanation}</p>}
+                                      </div>
+                                    ) : !reveal ? (
+                                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+                                        <div className="flex items-center gap-1.5 font-semibold">
+                                          <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                                          <span>
+                                            {result === 'accent'
+                                              ? 'Minor accent error — check your accents.'
+                                              : result === 'typo'
+                                                ? 'Minor spelling typo — try again.'
+                                                : 'Not quite — try again.'}
+                                          </span>
+                                        </div>
+                                        {item.hint && <p className="text-[11px]">Hint: {item.hint}</p>}
+                                      </div>
+                                    ) : (
+                                      <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 space-y-1">
+                                        <div className="flex items-center gap-1.5 font-semibold">
+                                          <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                          <span>
+                                            Expected:{' '}
+                                            {style === 'multipleChoice'
+                                              ? item.options?.[item.correctIndex ?? 0] || ''
+                                              : item.answer}
+                                          </span>
+                                        </div>
+                                        {item.explanation && (
+                                          <p className="text-zinc-700">{item.explanation}</p>
+                                        )}
+                                      </div>
+                                    )
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => markChecked('reviewPrevious')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                            >
+                              Save Review Progress
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 5C. UNE PETITE MISSION (Optional real-life communication task) */}
+                    {sec.key === 'miniMission' && (
+                      <div className="space-y-4">
+                        {!chapter.exercises.miniMission ||
+                        (!chapter.exercises.miniMission.title?.trim() &&
+                          !chapter.exercises.miniMission.task?.trim() &&
+                          !chapter.exercises.miniMission.scenario?.trim()) ? (
+                          <p className="text-xs text-zinc-500">
+                            No mission added for this chapter.
+                          </p>
+                        ) : (
+                          (() => {
+                            const mission = chapter.exercises.miniMission!;
+                            const val = responses.miniMission || '';
+                            const wc = countWords(val);
+                            const minW = mission.minWords || 30;
+                            const maxW = mission.maxWords;
+                            const errKey = '__miniMission__';
+                            const isChecking = !!aiCheckingIds[errKey];
+                            const aiError = aiErrors[errKey];
+                            const missionFeedback = responses.miniMissionFeedback;
+                            const showExample = !!revealedModels[errKey];
+
+                            return (
+                              <div className="p-5 border border-blue-200/80 bg-blue-50/20 rounded-xl space-y-3.5">
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="space-y-1 flex-1 min-w-50">
+                                    <div className="inline-flex items-center gap-1.5 text-xs font-mono text-blue-700">
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      Optional real-life task
+                                    </div>
+                                    {mission.title && (
+                                      <h5 className="font-serif text-xl font-semibold text-zinc-900">
+                                        {mission.title}
+                                      </h5>
+                                    )}
+                                  </div>
+                                  <span className="text-xs font-mono tabular-nums text-zinc-600 bg-white border border-zinc-200 px-2 py-0.5 rounded-md">
+                                    {maxW ? `${wc} / ${minW}–${maxW} words` : `${wc} / ${minW}+ words`}
+                                  </span>
+                                </div>
+
+                                {mission.scenario && (
+                                  <p className="text-sm text-zinc-700 leading-relaxed">
+                                    {mission.scenario}
+                                  </p>
+                                )}
+                                {mission.task && (
+                                  <p className="text-sm font-medium text-zinc-900 leading-relaxed">
+                                    {mission.task}
+                                  </p>
+                                )}
+                                {mission.tips && mission.tips.length > 0 && (
+                                  <div className="px-3.5 py-2 bg-white border border-zinc-200/80 rounded-lg space-y-1">
+                                    <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                                      Useful Phrases
+                                    </div>
+                                    <ul className="list-disc pl-4 text-xs text-zinc-700 space-y-0.5">
+                                      {mission.tips.map((t, ti) => (
+                                        <li key={ti}>{t}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                <textarea
+                                  rows={4}
+                                  value={val}
+                                  onChange={(e) =>
+                                    setResponses((prev) => ({
+                                      ...prev,
+                                      miniMission: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Écrivez votre message en français..."
+                                  className="w-full px-3.5 py-2.5 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-500 bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600"
+                                />
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isChecking}
+                                    onClick={handleCheckMiniMissionWithAi}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors"
+                                  >
+                                    {isChecking ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                    )}
+                                    {isChecking
+                                      ? 'Checking...'
+                                      : missionFeedback
+                                        ? 'Revise & Resubmit'
+                                        : 'Check with AI'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      markChecked('miniMission').then(() =>
+                                        setSavingNotice('Mission saved'),
+                                      )
+                                    }
+                                    className="px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                                  >
+                                    Save Message
+                                  </button>
+                                  {mission.exampleResponse && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setRevealedModels((prev) => ({
+                                          ...prev,
+                                          [errKey]: !prev[errKey],
+                                        }))
+                                      }
+                                      className="text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:underline px-2 py-1"
+                                    >
+                                      {showExample ? 'Hide Example' : 'Show Example'}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {aiError && (
+                                  <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                                    {aiError}
+                                  </div>
+                                )}
+                                {missionFeedback && (
+                                  <AiFeedbackCard feedback={missionFeedback} hideFullRewrite />
+                                )}
+                                {showExample && mission.exampleResponse && (
+                                  <div className="p-3 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-700 whitespace-pre-line">
+                                    {mission.exampleResponse}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
                         )}
                       </div>
                     )}
@@ -2654,6 +3379,8 @@ const CustomBlockQuizRunner: React.FC<CustomBlockQuizRunnerProps> = ({
         transformation: false,
         chooseForm: false,
         written: false,
+        reviewPrevious: false,
+        miniMission: false,
         afterArticle: false,
         [block.type]: true,
       },

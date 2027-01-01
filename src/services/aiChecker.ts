@@ -1,18 +1,22 @@
 import type { AiFrenchFeedback, CefrLevel } from '../types';
 
 export interface CheckFrenchParams {
-  mode: 'reponds' | 'written';
+  mode: 'reponds' | 'written' | 'mission';
   level: CefrLevel;
   targetLanguage?: string;
   nativeLanguage?: string;
   chapterTitle: string;
   chapterFrenchText: string;
+  chapterExpressions?: string[];
   questionOrPrompt: string;
+  consignes?: string[];
   sampleOrModelAnswer?: string;
   guidance?: string;
   minWords?: number;
   maxWords?: number;
   studentAnswer: string;
+  attemptNumber?: number;
+  previousScore?: number;
 }
 
 export async function checkFrenchWithAi(

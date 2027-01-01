@@ -41,6 +41,20 @@
           "pattern": "^[a-z]{2}-[a-z]{2}$",
           "description": "Language learning pair identifier (e.g. fr-en, es-en). Defaults to fr-en."
         },
+        "bookKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional link to a flexible book document ID (legacy chapters derive from level-part)."
+        },
+        "actId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional act identifier within the chapter's book."
+        },
         "title": {
           "type": "string",
           "minLength": 1,
@@ -164,7 +178,7 @@
     },
     "BookMetadata": {
       "title": "BookMetadata",
-      "description": "Custom title for each CEFR level part book (e.g. A1-1 through C2-2).",
+      "description": "Flexible book metadata supporting any CEFR level, custom ordering, optional acts, introductions, and appendices.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -174,8 +188,9 @@
         },
         "bookKey": {
           "type": "string",
-          "maxLength": 32,
-          "pattern": "^([a-z]{2}-[a-z]{2}__)?(A1|A2|B1|B2|C1|C2)-[12]$"
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "courseId": {
           "type": "string",
@@ -186,6 +201,25 @@
         "title": {
           "type": "string",
           "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional short description or premise for the book."
+        },
+        "level": {
+          "type": "string",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"],
+          "maxLength": 4,
+          "description": "Optional primary CEFR level of the book."
+        },
+        "order": {
+          "type": "number",
+          "description": "Optional manual sort order index (0-9999) for displaying books."
+        },
+        "acts": {
+          "type": "array",
+          "description": "Optional ordered list of acts/sections inside the book (max 50)."
         },
         "introSections": {
           "type": "array",

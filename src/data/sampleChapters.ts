@@ -79,6 +79,8 @@ export function buildSampleA1Chapter(ownerId: string): Chapter {
       transformation: true,
       chooseForm: true,
       written: true,
+      reviewPrevious: false,
+      miniMission: false,
       afterArticle: true,
     },
     exercises: {
@@ -118,19 +120,24 @@ export function buildSampleA1Chapter(ownerId: string): Chapter {
         {
           id: 'mc_1',
           question: 'À qui Camille sourit-elle en entrant ?',
-          options: ['Au serveur', 'À son amie', 'Au boulanger'],
+          options: ['Au serveur', 'À son amie', 'Au boulanger', 'À son voisin'],
           correctIndex: 0,
         },
         {
           id: 'mc_2',
           question: 'Comment Camille parle-t-elle au serveur ?',
-          options: ['Rapidement', 'Poliment', 'Tristement'],
+          options: ['Rapidement', 'Poliment', 'Tristement', 'Fortement'],
           correctIndex: 1,
         },
         {
           id: 'mc_3',
           question: 'Que commande-t-elle avec son café crème ?',
-          options: ['Un pain au chocolat', 'Une brioche fraîche', 'Un croissant chaud'],
+          options: [
+            'Un pain au chocolat',
+            'Une brioche fraîche',
+            'Un croissant chaud',
+            'Une tartine beurrée',
+          ],
           correctIndex: 2,
         },
       ],

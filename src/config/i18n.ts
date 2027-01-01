@@ -107,7 +107,7 @@ export const SITE_COPY: Record<SiteLocale, SiteCopy> = {
       booksLabel: 'Books',
     },
     home: {
-      kicker: 'Interlinear Graded Readers · A1 to C2',
+      kicker: 'Interlinear Graded Readers · Original Stories',
       headline: 'Read real stories in a new language without losing the thread.',
       subheadline:
         'Language Workshop pairs word-by-word and phrase-by-phrase inline translations with slow and natural paced audio, word highlighting, and structured chapter exercises.',
@@ -115,11 +115,11 @@ export const SITE_COPY: Record<SiteLocale, SiteCopy> = {
       secondaryCta: 'How It Works & Info',
       coursesHeading: 'Available Book Series',
       coursesSubtitle:
-        'Choose a language pair to browse its A1–C2 graded books, chapters, audio recordings, and end-of-chapter quizzes.',
+        'Choose a language pair to browse its graded books, acts, chapters, audio recordings, and end-of-chapter quizzes.',
       openCourseCta: 'Open Books',
       chapterSingular: 'chapter',
       chapterPlural: 'chapters',
-      levelsRange: 'A1 – C2 · 12 book parts',
+      levelsRange: 'Flexible CEFR series',
       futureCoursesNote:
         'Built to expand — additional language pairs (such as English for French speakers and Spanish) can be added here as they become available.',
       methodHeading: 'How Language Workshop Is Built',

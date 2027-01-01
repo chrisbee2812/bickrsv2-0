@@ -8,7 +8,9 @@ import {
   type EnabledSectionsMap,
   type ExerciseSectionKey,
   type GrammarPracticeStyle,
+  type PracticeDifficulty,
   type QuizGroup,
+  type ReviewQuestionItem,
 } from '../types';
 import {
   collectCompletezAnswerWords,
@@ -57,6 +59,10 @@ function getCountFromData(key: ExerciseSectionKey, data: unknown): number {
       return Array.isArray((data as ChapterExercises['categories']).items)
         ? (data as ChapterExercises['categories']).items.length
         : 0;
+    case 'miniMission': {
+      const m = data as ChapterExercises['miniMission'];
+      return m && (m.title?.trim() || m.task?.trim() || m.scenario?.trim()) ? 1 : 0;
+    }
     case 'afterArticle':
       return Array.isArray((data as ChapterExercises['afterArticle'])?.blocks)
         ? (data as ChapterExercises['afterArticle'])!.blocks.length
@@ -121,9 +127,18 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
 
   // Build unified sidebar entries per category (both built-in and custom blocks)
   const sidebarGroups = QUIZ_GROUPS.map((groupName) => {
-    const builtinEntries = EXERCISE_SECTIONS.filter(
-      (sec) => resolveSectionGroup(sec, rawExercises.sectionPlacements) === groupName,
-    ).map((sec) => {
+    const builtinEntries = EXERCISE_SECTIONS.filter((sec) => {
+      if (resolveSectionGroup(sec, rawExercises.sectionPlacements) !== groupName) {
+        return false;
+      }
+      if (sec.hiddenByDefault) {
+        const count = getCountFromData(sec.key, rawExercises[sec.key]);
+        const isSelectedBuiltin =
+          selectedTarget.kind === 'builtin' && selectedTarget.key === sec.key;
+        return enabledSections[sec.key] || count > 0 || isSelectedBuiltin;
+      }
+      return true;
+    }).map((sec) => {
       const titles = resolveSectionTitles(sec, rawExercises.sectionTitles);
       return {
         kind: 'builtin' as const,
@@ -208,8 +223,10 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
     ? activeCustomBlock.introText || ''
     : rawExercises.sectionIntros?.[activeKey] || '';
 
-  const totalSectionCount =
-    EXERCISE_SECTIONS.length + customBlocks.length;
+  const totalSectionCount = sidebarGroups.reduce(
+    (sum, group) => sum + group.entries.length,
+    0,
+  );
 
   const handleAddCustomBlock = (group: QuizGroup, type: ExerciseSectionKey) => {
     const meta = EXERCISE_SECTIONS.find((s) => s.key === type)!;
@@ -835,14 +852,14 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
           </div>
         )}
 
-        {/* 3. CHOIX MULTIPLE (Strictly 3 options) */}
+        {/* 3. CHOIX MULTIPLE (4 options) */}
         {activeKey === 'choixMultiple' && (
           <div className="space-y-4">
             {exercises.choixMultiple.map((item, idx) => (
               <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono text-zinc-500">
-                    Question {idx + 1} (3 choices)
+                    Question {idx + 1} (4 choices)
                   </span>
                   <button
                     type="button"
@@ -869,11 +886,11 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     })
                   }
                   placeholder="Multiple choice question in French..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                 />
                 <div className="space-y-2">
-                  {[0, 1, 2].map((optIdx) => {
-                    const typedIdx = optIdx as 0 | 1 | 2;
+                  {[0, 1, 2, 3].map((optIdx) => {
+                    const typedIdx = optIdx as 0 | 1 | 2 | 3;
                     return (
                       <div key={optIdx} className="flex items-center gap-2">
                         <input
@@ -895,14 +912,11 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         </span>
                         <input
                           type="text"
-                          value={item.options[typedIdx]}
+                          value={item.options[typedIdx] ?? ''}
                           onChange={(e) => {
-                            const nextOpts: [string, string, string] = [...item.options] as [
-                              string,
-                              string,
-                              string,
-                            ];
-                            nextOpts[typedIdx] = e.target.value;
+                            const nextOpts = [0, 1, 2, 3].map((i) =>
+                              i === typedIdx ? e.target.value : (item.options[i] ?? ''),
+                            );
                             onChangeExercises({
                               ...exercises,
                               choixMultiple: exercises.choixMultiple.map((x) =>
@@ -911,7 +925,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                             });
                           }}
                           placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
-                          className="flex-1 px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                          className="flex-1 px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                         />
                       </div>
                     );
@@ -926,14 +940,14 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                   ...exercises,
                   choixMultiple: [
                     ...exercises.choixMultiple,
-                    { id: uid('mc'), question: '', options: ['', '', ''], correctIndex: 0 },
+                    { id: uid('mc'), question: '', options: ['', '', '', ''], correctIndex: 0 },
                   ],
                 })
               }
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
             >
               <Plus className="w-4 h-4" />
-              Add 3-Option Question
+              Add 4-Option Question
             </button>
           </div>
         )}
@@ -1695,6 +1709,9 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
         {/* 8. USEFUL EXPRESSIONS */}
         {activeKey === 'usefulExpressions' && (
           <div className="space-y-4">
+            <p className="text-xs text-zinc-500">
+              Each expression includes the French phrase, English translation, explanation/info, and an example sentence showing it in use.
+            </p>
             {exercises.usefulExpressions.map((item, idx) => (
               <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1724,8 +1741,8 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         ),
                       })
                     }
-                    placeholder="French phrase from chapter..."
-                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                    placeholder="French expression..."
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                   />
                   <input
                     type="text"
@@ -1739,7 +1756,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       })
                     }
                     placeholder="English translation..."
-                    className="px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                    className="px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                   />
                 </div>
                 <input
@@ -1753,9 +1770,39 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       ),
                     })
                   }
-                  placeholder="Explanation & context (supports **bold**)..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                  placeholder="Explanation / info (supports **bold** and *italic*)..."
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                 />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={item.example || ''}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        usefulExpressions: exercises.usefulExpressions.map((x) =>
+                          x.id === item.id ? { ...x, example: e.target.value } : x,
+                        ),
+                      })
+                    }
+                    placeholder="Example sentence in French..."
+                    className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={item.exampleTranslation || ''}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        usefulExpressions: exercises.usefulExpressions.map((x) =>
+                          x.id === item.id ? { ...x, exampleTranslation: e.target.value } : x,
+                        ),
+                      })
+                    }
+                    placeholder="Optional English translation of example..."
+                    className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
+                </div>
               </div>
             ))}
             <button
@@ -1765,7 +1812,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                   ...exercises,
                   usefulExpressions: [
                     ...exercises.usefulExpressions,
-                    { id: uid('ue'), french: '', english: '', note: '' },
+                    { id: uid('ue'), french: '', english: '', note: '', example: '', exampleTranslation: '' },
                   ],
                 })
               }
@@ -1968,7 +2015,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
         {activeKey === 'grammarExercises' && (
           <div className="space-y-4">
             <p className="text-xs text-zinc-500">
-              Defaults to filling blanks in a phrase (supports one or multiple <code className="px-1 bg-zinc-100 rounded">___</code> blanks), or switch any item to Multiple Choice / Rewrite as levels progress.
+              Recommended: 10–12 typed-answer questions. Use <code className="px-1 bg-zinc-100 rounded">___</code> for blanks. On the learner’s first wrong attempt, the app detects typing/accent slips vs grammar errors and shows your hint before revealing the answer and explanation on the second attempt.
             </p>
             {exercises.grammarExercises.map((item, idx) => {
               const style: GrammarPracticeStyle = item.style || 'fillBlank';
@@ -1985,7 +2032,26 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     <span className="text-xs font-mono text-zinc-500">
                       Item {idx + 1}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={item.difficulty || 'medium'}
+                        onChange={(e) =>
+                          onChangeExercises({
+                            ...exercises,
+                            grammarExercises: exercises.grammarExercises.map((x) =>
+                              x.id === item.id
+                                ? { ...x, difficulty: e.target.value as PracticeDifficulty }
+                                : x,
+                            ),
+                          })
+                        }
+                        aria-label={`Difficulty for item ${idx + 1}`}
+                        className="px-2 py-1 text-xs font-medium border border-zinc-300 rounded-md bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
+                      >
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="hard">Hard</option>
+                      </select>
                       <select
                         value={style}
                         onChange={(e) => {
@@ -2007,9 +2073,9 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           });
                         }}
                         aria-label={`Practice style for item ${idx + 1}`}
-                        className="px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded-md bg-zinc-50 focus:outline-none focus:border-blue-600 text-zinc-900"
+                        className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-md bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
                       >
-                        <option value="fillBlank">Fill in the blank (___)</option>
+                        <option value="fillBlank">Typed answer (___)</option>
                         <option value="multipleChoice">Choose from options</option>
                         <option value="rewrite">Rewrite / Full sentence</option>
                       </select>
@@ -2061,9 +2127,9 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     placeholder={
                       style === 'rewrite'
                         ? 'Prompt or sentence to rewrite...'
-                        : 'e.g. Camille ___ dans le café. (use ___ for blanks)'
+                        : 'e.g. Hier, Thomas ___ (aller) au marché.'
                     }
-                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                   />
 
                   {style === 'fillBlank' ? (
@@ -2092,29 +2158,33 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           }}
                           placeholder={
                             blankCount > 1
-                              ? `Correct word for Blank ${bIdx + 1}`
-                              : 'Correct word (e.g. entre)'
+                              ? `Expected answer for Blank ${bIdx + 1}`
+                              : 'Expected answer (e.g. est allé)'
                           }
-                          className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                          className="px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                         />
                       ))}
                       <input
                         type="text"
-                        value={item.hint || ''}
-                        onChange={(e) =>
+                        value={(item.acceptedAlternatives || []).join(', ')}
+                        onChange={(e) => {
+                          const alts = e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
                           onChangeExercises({
                             ...exercises,
                             grammarExercises: exercises.grammarExercises.map((x) =>
-                              x.id === item.id ? { ...x, hint: e.target.value } : x,
+                              x.id === item.id ? { ...x, acceptedAlternatives: alts } : x,
                             ),
-                          })
-                        }
-                        placeholder="Optional verb/hint (e.g. entrer — présent)"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                          });
+                        }}
+                        placeholder="Accepted alternatives (comma-separated, optional)"
+                        className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                       />
                     </div>
                   ) : style === 'multipleChoice' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <input
                         type="text"
                         value={(item.options || []).join(', ')}
@@ -2131,7 +2201,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           });
                         }}
                         placeholder="Options (comma-separated)"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                        className="px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                       />
                       <input
                         type="text"
@@ -2145,21 +2215,7 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Correct option"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
-                      />
-                      <input
-                        type="text"
-                        value={item.hint || ''}
-                        onChange={(e) =>
-                          onChangeExercises({
-                            ...exercises,
-                            grammarExercises: exercises.grammarExercises.map((x) =>
-                              x.id === item.id ? { ...x, hint: e.target.value } : x,
-                            ),
-                          })
-                        }
-                        placeholder="Optional grammar hint"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                        className="px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                       />
                     </div>
                   ) : (
@@ -2176,24 +2232,74 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           })
                         }
                         placeholder="Expected rewritten sentence..."
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                        className="px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                       />
                       <input
                         type="text"
-                        value={item.hint || ''}
-                        onChange={(e) =>
+                        value={(item.acceptedAlternatives || []).join(', ')}
+                        onChange={(e) => {
+                          const alts = e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
                           onChangeExercises({
                             ...exercises,
                             grammarExercises: exercises.grammarExercises.map((x) =>
-                              x.id === item.id ? { ...x, hint: e.target.value } : x,
+                              x.id === item.id ? { ...x, acceptedAlternatives: alts } : x,
                             ),
-                          })
-                        }
-                        placeholder="Optional instruction / tense hint"
-                        className="px-3 py-1.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                          });
+                        }}
+                        placeholder="Accepted alternatives (comma-separated, optional)"
+                        className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                       />
                     </div>
                   )}
+
+                  {/* Hint, Topic & Explanation */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={item.hint || ''}
+                      onChange={(e) =>
+                        onChangeExercises({
+                          ...exercises,
+                          grammarExercises: exercises.grammarExercises.map((x) =>
+                            x.id === item.id ? { ...x, hint: e.target.value } : x,
+                          ),
+                        })
+                      }
+                      placeholder="Hint shown after 1st wrong attempt (e.g. completed action → passé composé)"
+                      className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={item.grammarTopic || ''}
+                      onChange={(e) =>
+                        onChangeExercises({
+                          ...exercises,
+                          grammarExercises: exercises.grammarExercises.map((x) =>
+                            x.id === item.id ? { ...x, grammarTopic: e.target.value } : x,
+                          ),
+                        })
+                      }
+                      placeholder="Grammar topic (e.g. Passé composé vs imparfait)"
+                      className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={item.explanation || ''}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        grammarExercises: exercises.grammarExercises.map((x) =>
+                          x.id === item.id ? { ...x, explanation: e.target.value } : x,
+                        ),
+                      })
+                    }
+                    placeholder="Explanation revealed when solved or after 2nd attempt..."
+                    className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
                 </div>
               );
             })}
@@ -2210,7 +2316,11 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       sentenceWithBlank: '',
                       answer: '',
                       answers: [''],
+                      acceptedAlternatives: [],
                       hint: '',
+                      explanation: '',
+                      grammarTopic: '',
+                      difficulty: 'medium',
                     },
                   ],
                 })
@@ -2417,14 +2527,14 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
           </div>
         )}
 
-        {/* 13. PRODUCTION ECRITE (2+ written questions, AI-checked) */}
+        {/* 13. PRODUCTION ECRITE (Structured prompt + 5-criterion AI assessment) */}
         {activeKey === 'written' && (
           <div className="space-y-4">
             <p className="text-xs text-zinc-500">
-              Guided French writing prompts (typically 2 exercises starting at 20–30 words and scaling up in higher books). Learners can submit their writing for instant AI feedback.
+              Early B1 suggested target: 60–80 words (scaling up to 150–180 words by the end of the book). The AI evaluates 5 weighted criteria (Task 25%, Grammar 25%, Vocabulary 20%, Coherence 20%, Spelling 10%) without rewriting the student’s entire text.
             </p>
             {exercises.written.map((item, idx) => (
-              <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-2.5">
+              <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono text-zinc-500">Exercice {idx + 1}</span>
                   <button
@@ -2440,8 +2550,22 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+                <input
+                  type="text"
+                  value={item.title || ''}
+                  onChange={(e) =>
+                    onChangeExercises({
+                      ...exercises,
+                      written: exercises.written.map((x) =>
+                        x.id === item.id ? { ...x, title: e.target.value } : x,
+                      ),
+                    })
+                  }
+                  placeholder="Sujet / Title (e.g. Un nouveau départ)"
+                  className="w-full px-3 py-2 text-sm font-medium border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                />
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={item.prompt}
                   onChange={(e) =>
                     onChangeExercises({
@@ -2451,9 +2575,35 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       ),
                     })
                   }
-                  placeholder="Writing prompt in French or English..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                  placeholder="Scenario / Writing prompt (e.g. Imaginez que vous venez de déménager dans une nouvelle ville...)"
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                 />
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-medium text-zinc-600">
+                    Consignes (one bullet per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={(item.consignes || []).join('\n')}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        written: exercises.written.map((x) =>
+                          x.id === item.id
+                            ? {
+                                ...x,
+                                consignes: e.target.value
+                                  .split('\n')
+                                  .map((line) => line.replace(/^[-•*]\s*/, '')),
+                              }
+                            : x,
+                        ),
+                      })
+                    }
+                    placeholder={'Utilisez le passé composé.\nUtilisez l’imparfait pour les descriptions.\nEmployez au moins trois expressions étudiées dans ce chapitre.'}
+                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                   <input
                     type="text"
@@ -2466,34 +2616,34 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                         ),
                       })
                     }
-                    placeholder="Guidance / grammar focus (also guides the AI checker)..."
-                    className="sm:col-span-6 px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                    placeholder="Extra guidance / focus for the AI evaluator..."
+                    className="sm:col-span-6 px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                   />
                   <div className="sm:col-span-3 flex items-center gap-1.5">
                     <span className="text-[11px] text-zinc-500 shrink-0">Min</span>
                     <input
                       type="number"
-                      min={5}
+                      min={10}
                       max={1000}
-                      value={item.minWords ?? 20}
+                      value={item.minWords ?? 60}
                       onChange={(e) =>
                         onChangeExercises({
                           ...exercises,
                           written: exercises.written.map((x) =>
                             x.id === item.id
-                              ? { ...x, minWords: Number(e.target.value) || 20 }
+                              ? { ...x, minWords: Number(e.target.value) || 60 }
                               : x,
                           ),
                         })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                     />
                   </div>
                   <div className="sm:col-span-3 flex items-center gap-1.5">
                     <span className="text-[11px] text-zinc-500 shrink-0">Max</span>
                     <input
                       type="number"
-                      min={5}
+                      min={10}
                       max={1500}
                       value={item.maxWords ?? ''}
                       onChange={(e) =>
@@ -2509,8 +2659,8 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                           ),
                         })
                       }
-                      placeholder="30"
-                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                      placeholder="80"
+                      className="w-full px-2.5 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                     />
                   </div>
                 </div>
@@ -2525,8 +2675,8 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                       ),
                     })
                   }
-                  placeholder="Optional example / model response..."
-                  className="w-full px-3 py-1.5 text-xs border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-400 bg-white"
+                  placeholder="Optional reference/model response (kept hidden unless learner clicks Show Model Text)..."
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
                 />
               </div>
             ))}
@@ -2537,7 +2687,20 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
                   ...exercises,
                   written: [
                     ...exercises.written,
-                    { id: uid('wr'), prompt: '', guidance: '', minWords: 20, maxWords: 30, modelResponse: '' },
+                    {
+                      id: uid('wr'),
+                      title: '',
+                      prompt: '',
+                      consignes: [
+                        'Utilisez le passé composé.',
+                        "Utilisez l'imparfait pour les descriptions.",
+                        'Employez au moins trois expressions étudiées dans ce chapitre.',
+                      ],
+                      guidance: '',
+                      minWords: 60,
+                      maxWords: 80,
+                      modelResponse: '',
+                    },
                   ],
                 })
               }
@@ -2546,6 +2709,367 @@ export const ExerciseEditorPanel: React.FC<ExerciseEditorPanelProps> = ({
               <Plus className="w-4 h-4" />
               Add Writing Exercise
             </button>
+          </div>
+        )}
+
+        {/* 13B. RÉVISION DES CHAPITRES PRÉCÉDENTS (Optional, ~3 retrieval questions) */}
+        {activeKey === 'reviewPrevious' && (
+          <div className="space-y-4">
+            <p className="text-xs text-zinc-500">
+              Leave this section off for Chapter 1. From Chapter 2 onward, add around 3 short retrieval questions revisiting vocabulary or grammar from earlier chapters.
+            </p>
+            {(exercises.reviewPrevious || []).map((item, idx) => {
+              const style = item.style || 'fillBlank';
+              const updateItem = (patch: Partial<ReviewQuestionItem>) => {
+                onChangeExercises({
+                  ...exercises,
+                  reviewPrevious: (exercises.reviewPrevious || []).map((x) =>
+                    x.id === item.id ? { ...x, ...patch } : x,
+                  ),
+                });
+              };
+              return (
+                <div key={item.id} className="p-4 border border-zinc-200 rounded-lg space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-mono text-zinc-500">
+                      Review Question {idx + 1}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={style}
+                        onChange={(e) => {
+                          const nextStyle = e.target.value as 'fillBlank' | 'multipleChoice';
+                          updateItem({
+                            style: nextStyle,
+                            ...(nextStyle === 'multipleChoice' && (!item.options || item.options.length === 0)
+                              ? { options: ['', '', '', ''], correctIndex: 0 }
+                              : {}),
+                          });
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium border border-zinc-300 rounded-md bg-white text-zinc-900 focus:outline-none focus:border-blue-600"
+                      >
+                        <option value="fillBlank">Typed answer / blank</option>
+                        <option value="multipleChoice">Multiple choice (4 options)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeExercises({
+                            ...exercises,
+                            reviewPrevious: (exercises.reviewPrevious || []).filter(
+                              (x) => x.id !== item.id,
+                            ),
+                          })
+                        }
+                        className="text-zinc-400 hover:text-red-600 p-1"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={item.sourceChapterNumber ?? ''}
+                      onChange={(e) =>
+                        updateItem({
+                          sourceChapterNumber: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                      placeholder="From chapter # (optional)"
+                      className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={item.topic || ''}
+                      onChange={(e) => updateItem({ topic: e.target.value })}
+                      placeholder="Topic (e.g. Vocabulary, Passé composé)"
+                      className="sm:col-span-2 px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={item.question}
+                    onChange={(e) => updateItem({ question: e.target.value })}
+                    placeholder={
+                      style === 'fillBlank'
+                        ? 'Sentence with ___ or short question...'
+                        : 'Review question in French...'
+                    }
+                    className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
+                  {style === 'multipleChoice' ? (
+                    <div className="space-y-2">
+                      {[0, 1, 2, 3].map((optIdx) => {
+                        const typedIdx = optIdx as 0 | 1 | 2 | 3;
+                        return (
+                          <div key={optIdx} className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name={`rev_correct_${item.id}`}
+                              checked={(item.correctIndex ?? 0) === typedIdx}
+                              onChange={() => updateItem({ correctIndex: typedIdx })}
+                              aria-label={`Mark review option ${optIdx + 1} correct`}
+                            />
+                            <span className="text-xs font-mono text-zinc-500 w-5">
+                              {String.fromCharCode(65 + optIdx)}.
+                            </span>
+                            <input
+                              type="text"
+                              value={item.options?.[typedIdx] ?? ''}
+                              onChange={(e) => {
+                                const nextOpts = [0, 1, 2, 3].map((i) =>
+                                  i === typedIdx ? e.target.value : (item.options?.[i] ?? ''),
+                                );
+                                updateItem({ options: nextOpts });
+                              }}
+                              placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
+                              className="flex-1 px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={item.answer || ''}
+                        onChange={(e) => updateItem({ answer: e.target.value })}
+                        placeholder="Expected answer..."
+                        className="px-3 py-1.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                      />
+                      <input
+                        type="text"
+                        value={(item.acceptedAlternatives || []).join(', ')}
+                        onChange={(e) =>
+                          updateItem({
+                            acceptedAlternatives: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="Accepted alternatives (comma-separated)"
+                        className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                      />
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={item.hint || ''}
+                      onChange={(e) => updateItem({ hint: e.target.value })}
+                      placeholder="Optional hint shown after 1st wrong attempt..."
+                      className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={item.explanation || ''}
+                      onChange={(e) => updateItem({ explanation: e.target.value })}
+                      placeholder="Optional explanation..."
+                      className="px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                onChangeExercises({
+                  ...exercises,
+                  reviewPrevious: [
+                    ...(exercises.reviewPrevious || []),
+                    {
+                      id: uid('rev'),
+                      topic: '',
+                      style: 'fillBlank',
+                      question: '',
+                      answer: '',
+                      acceptedAlternatives: [],
+                      hint: '',
+                      explanation: '',
+                    },
+                  ],
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Add Review Question
+            </button>
+          </div>
+        )}
+
+        {/* 13C. UNE PETITE MISSION (Optional real-life communication task) */}
+        {activeKey === 'miniMission' && (
+          <div className="space-y-4">
+            <p className="text-xs text-zinc-500">
+              An optional short real-life communication challenge connecting the story to everyday situations in France (e.g. inviting someone for coffee, reporting an apartment issue, explaining why you’re late).
+            </p>
+            <div className="p-4 border border-zinc-200 rounded-lg space-y-3">
+              <input
+                type="text"
+                value={exercises.miniMission?.title || ''}
+                onChange={(e) =>
+                  onChangeExercises({
+                    ...exercises,
+                    miniMission: {
+                      title: e.target.value,
+                      scenario: exercises.miniMission?.scenario || '',
+                      task: exercises.miniMission?.task || '',
+                      tips: exercises.miniMission?.tips || [],
+                      minWords: exercises.miniMission?.minWords ?? 30,
+                      maxWords: exercises.miniMission?.maxWords ?? 50,
+                      exampleResponse: exercises.miniMission?.exampleResponse || '',
+                    },
+                  })
+                }
+                placeholder="Mission title (e.g. Inviter quelqu’un à prendre un café)"
+                className="w-full px-3 py-2 text-sm font-medium border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+              />
+              <textarea
+                rows={2}
+                value={exercises.miniMission?.scenario || ''}
+                onChange={(e) =>
+                  onChangeExercises({
+                    ...exercises,
+                    miniMission: {
+                      title: exercises.miniMission?.title || '',
+                      scenario: e.target.value,
+                      task: exercises.miniMission?.task || '',
+                      tips: exercises.miniMission?.tips || [],
+                      minWords: exercises.miniMission?.minWords ?? 30,
+                      maxWords: exercises.miniMission?.maxWords ?? 50,
+                      exampleResponse: exercises.miniMission?.exampleResponse || '',
+                    },
+                  })
+                }
+                placeholder="Situation / context (e.g. You just moved next door to Thomas and Oscar and want to invite them for a coffee...)"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+              />
+              <textarea
+                rows={2}
+                value={exercises.miniMission?.task || ''}
+                onChange={(e) =>
+                  onChangeExercises({
+                    ...exercises,
+                    miniMission: {
+                      title: exercises.miniMission?.title || '',
+                      scenario: exercises.miniMission?.scenario || '',
+                      task: e.target.value,
+                      tips: exercises.miniMission?.tips || [],
+                      minWords: exercises.miniMission?.minWords ?? 30,
+                      maxWords: exercises.miniMission?.maxWords ?? 50,
+                      exampleResponse: exercises.miniMission?.exampleResponse || '',
+                    },
+                  })
+                }
+                placeholder="What to write (e.g. Write a short, polite message suggesting a time and place.)"
+                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+              />
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-medium text-zinc-600">
+                  Optional tips / useful phrases (one per line)
+                </label>
+                <textarea
+                  rows={2}
+                  value={(exercises.miniMission?.tips || []).join('\n')}
+                  onChange={(e) =>
+                    onChangeExercises({
+                      ...exercises,
+                      miniMission: {
+                        title: exercises.miniMission?.title || '',
+                        scenario: exercises.miniMission?.scenario || '',
+                        task: exercises.miniMission?.task || '',
+                        tips: e.target.value
+                          .split('\n')
+                          .map((line) => line.replace(/^[-•*]\s*/, '')),
+                        minWords: exercises.miniMission?.minWords ?? 30,
+                        maxWords: exercises.miniMission?.maxWords ?? 50,
+                        exampleResponse: exercises.miniMission?.exampleResponse || '',
+                      },
+                    })
+                  }
+                  placeholder={'Ça vous dit de… ?\nOn pourrait se retrouver…'}
+                  className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-zinc-500 shrink-0">Min words</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={500}
+                    value={exercises.miniMission?.minWords ?? 30}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        miniMission: {
+                          title: exercises.miniMission?.title || '',
+                          scenario: exercises.miniMission?.scenario || '',
+                          task: exercises.miniMission?.task || '',
+                          tips: exercises.miniMission?.tips || [],
+                          minWords: Number(e.target.value) || 30,
+                          maxWords: exercises.miniMission?.maxWords,
+                          exampleResponse: exercises.miniMission?.exampleResponse || '',
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 bg-white"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-zinc-500 shrink-0">Max words</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={500}
+                    value={exercises.miniMission?.maxWords ?? ''}
+                    onChange={(e) =>
+                      onChangeExercises({
+                        ...exercises,
+                        miniMission: {
+                          title: exercises.miniMission?.title || '',
+                          scenario: exercises.miniMission?.scenario || '',
+                          task: exercises.miniMission?.task || '',
+                          tips: exercises.miniMission?.tips || [],
+                          minWords: exercises.miniMission?.minWords ?? 30,
+                          maxWords: e.target.value ? Number(e.target.value) : undefined,
+                          exampleResponse: exercises.miniMission?.exampleResponse || '',
+                        },
+                      })
+                    }
+                    placeholder="50"
+                    className="w-full px-2.5 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+                  />
+                </div>
+              </div>
+              <textarea
+                rows={2}
+                value={exercises.miniMission?.exampleResponse || ''}
+                onChange={(e) =>
+                  onChangeExercises({
+                    ...exercises,
+                    miniMission: {
+                      title: exercises.miniMission?.title || '',
+                      scenario: exercises.miniMission?.scenario || '',
+                      task: exercises.miniMission?.task || '',
+                      tips: exercises.miniMission?.tips || [],
+                      minWords: exercises.miniMission?.minWords ?? 30,
+                      maxWords: exercises.miniMission?.maxWords,
+                      exampleResponse: e.target.value,
+                    },
+                  })
+                }
+                placeholder="Optional example message..."
+                className="w-full px-3 py-1.5 text-xs border border-zinc-300 rounded-lg focus:outline-none focus:border-blue-600 text-zinc-900 placeholder:text-zinc-500 bg-white"
+              />
+            </div>
           </div>
         )}
 

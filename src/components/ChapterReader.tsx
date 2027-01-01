@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Eye, EyeOff, Pencil, GraduationCap } from 'lucide-react';
+import { BookOpen, Eye, EyeOff, Headphones, Pencil, GraduationCap } from 'lucide-react';
 import type { AudioTrackSpeed, Chapter } from '../types';
 import { getCourseById, type LanguageCourse } from '../config/languages';
 import {
@@ -16,6 +16,7 @@ interface ChapterReaderProps {
   chapter: Chapter;
   course?: LanguageCourse;
   bookTitle?: string;
+  actLabel?: string;
   canEdit?: boolean;
   showTranslation: boolean;
   onToggleTranslation: () => void;
@@ -28,6 +29,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   chapter,
   course,
   bookTitle,
+  actLabel,
   canEdit = false,
   showTranslation,
   onToggleTranslation,
@@ -51,6 +53,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [autoScroll, setAutoScroll] = useState(true);
   const [highlightText, setHighlightText] = useState(true);
+  const [hideChapterText, setHideChapterText] = useState(false);
   const [seekRequest, setSeekRequest] = useState<{ time: number; seq: number } | null>(null);
   const lastScrolledTokenRef = useRef<string | null>(null);
 
@@ -62,6 +65,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setDuration(0);
     setIsPlaying(false);
     setSeekRequest(null);
+    setHideChapterText(false);
     lastScrolledTokenRef.current = null;
   }, [chapter.id, availableSpeeds.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -96,7 +100,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
   // Smooth auto-scroll to keep the currently spoken word comfortably visible
   useEffect(() => {
-    if (!autoScroll || !isPlaying || !activeTokenId) return;
+    if (!autoScroll || !isPlaying || !activeTokenId || hideChapterText) return;
     if (lastScrolledTokenRef.current === activeTokenId) return;
     lastScrolledTokenRef.current = activeTokenId;
 
@@ -113,7 +117,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     if (rect.top < safeTop || rect.bottom > safeBottom) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [activeTokenId, autoScroll, isPlaying]);
+  }, [activeTokenId, autoScroll, isPlaying, hideChapterText]);
 
   const handleSeekToToken = (time: number) => {
     setSeekRequest((prev) => ({ time, seq: (prev?.seq || 0) + 1 }));
@@ -125,13 +129,17 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       <div className="px-6 sm:px-10 pt-8 pb-6 border-b border-zinc-200">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-500 tabular-nums">
-            <span className="font-medium text-blue-700">
-              {chapter.level} · Part {chapter.part}
-            </span>
+            <span className="font-medium text-blue-700">{chapter.level}</span>
             {bookTitle && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-sans font-medium text-zinc-700">{bookTitle}</span>
+              </>
+            )}
+            {actLabel && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-sans text-zinc-600">{actLabel}</span>
               </>
             )}
             <span aria-hidden="true">/</span>
@@ -182,22 +190,44 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         {/* Reading Mode Bar */}
         <div className="mt-6 pt-5 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleTranslation}
-              aria-pressed={showTranslation}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                showTranslation
-                  ? 'bg-blue-50 border-blue-200 text-blue-800'
-                  : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
-              }`}
-            >
-              {showTranslation ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              {showTranslation ? 'Inline Translation: On' : 'Inline Translation: Off'}
-            </button>
+            {!hideChapterText && (
+              <button
+                type="button"
+                onClick={onToggleTranslation}
+                aria-pressed={showTranslation}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  showTranslation
+                    ? 'bg-blue-50 border-blue-200 text-blue-800'
+                    : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                }`}
+              >
+                {showTranslation ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                {showTranslation ? 'Inline Translation: On' : 'Inline Translation: Off'}
+              </button>
+            )}
+
+            {hasAudio && (
+              <button
+                type="button"
+                onClick={() => setHideChapterText((prev) => !prev)}
+                aria-pressed={hideChapterText}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  hideChapterText
+                    ? 'bg-zinc-900 border-zinc-900 text-white'
+                    : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5" />
+                {hideChapterText ? 'Show Chapter Text' : 'Hide Chapter Text (Listen Only)'}
+              </button>
+            )}
           </div>
 
-          {!showTranslation && totalTokens > 0 ? (
+          {hideChapterText ? (
+            <span className="text-xs text-zinc-500">
+              Listening-only mode active — toggle text back on anytime to check your comprehension.
+            </span>
+          ) : !showTranslation && totalTokens > 0 ? (
             <span className="text-xs text-zinc-500">
               Tip: Click any {activeCourse.targetName} word or phrase to peek at its {activeCourse.nativeName} gloss.
             </span>
@@ -239,7 +269,29 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
       {/* Book Prose Area */}
       <div className="px-6 sm:px-10 py-8 sm:py-10">
-        {chapter.paragraphs.length === 0 ? (
+        {hasAudio && hideChapterText ? (
+          <div className="py-16 text-center max-w-md mx-auto space-y-4">
+            <div className="w-12 h-12 rounded-full bg-zinc-100 flex items-center justify-center mx-auto">
+              <Headphones className="w-6 h-6 text-zinc-700" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-serif text-xl font-semibold text-zinc-900">
+                Listening-only mode
+              </h2>
+              <p className="text-sm text-zinc-600 leading-relaxed">
+                The chapter text is hidden so you can practise listening purely by ear. Use the player above to pause, replay, or switch speeds.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHideChapterText(false)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Show Chapter Text
+            </button>
+          </div>
+        ) : chapter.paragraphs.length === 0 ? (
           <div className="py-12 text-center">
             <BookOpen className="w-8 h-8 text-zinc-300 mx-auto mb-3" />
             <p className="text-sm font-medium text-zinc-700">

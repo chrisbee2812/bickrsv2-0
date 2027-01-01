@@ -12,10 +12,10 @@ import {
 } from 'lucide-react';
 import {
   CEFR_LEVELS,
+  type BookData,
   type CefrLevel,
   type Chapter,
   type ExerciseSectionKey,
-  type PartNumber,
 } from '../types';
 import {
   mergeTokensAt,
@@ -30,9 +30,16 @@ import { InterlinearPair } from './InterlinearPair';
 import { AudioSyncEditor } from './AudioSyncEditor';
 import { getCourseById, type LanguageCourse } from '../config/languages';
 import { getAvailableAudioSpeeds } from '../utils/audioSync';
+import {
+  getActDisplayTitle,
+  getBookDisplayTitle,
+  getChapterBookKey,
+  inferBookLevel,
+} from '../utils/books';
 
 interface ChapterEditorProps {
   initialChapter: Chapter;
+  books: BookData[];
   course?: LanguageCourse;
   isNew: boolean;
   isSaving: boolean;
@@ -45,6 +52,7 @@ type EditorTab = 'text' | 'align' | 'audio' | 'exercises';
 
 export const ChapterEditor: React.FC<ChapterEditorProps> = ({
   initialChapter,
+  books,
   course,
   isNew,
   isSaving,
@@ -57,6 +65,10 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
   const targetName = activeCourse.targetName;
   const nativeName = activeCourse.nativeName;
   const audioTrackCount = getAvailableAudioSpeeds(draft.audio).length;
+  const activeBookKey = getChapterBookKey(draft, activeCourse.id);
+  const selectedBook = books.find((b) => b.bookKey === activeBookKey) || books[0];
+  const bookActs = (selectedBook?.acts || []).slice().sort((a, b) => a.number - b.number);
+  const selectedAct = bookActs.find((a) => a.id === draft.actId);
   const [tab, setTab] = useState<EditorTab>('text');
   const [previewInterlinear, setPreviewInterlinear] = useState(false);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
@@ -161,7 +173,10 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               {isNew ? 'New Book Chapter' : `Editing: ${draft.title || 'Untitled Chapter'}`}
             </h2>
             <p className="text-xs text-zinc-500">
-              {draft.level} · Part {draft.part} · Chapter {draft.chapterNumber}
+              {draft.level}
+              {selectedBook ? ` · ${getBookDisplayTitle(selectedBook)}` : ''}
+              {selectedAct ? ` · ${getActDisplayTitle(selectedAct)}` : ''} · Chapter{' '}
+              {draft.chapterNumber}
             </p>
           </div>
         </div>
@@ -269,7 +284,69 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
       {tab === 'text' && (
         <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-            <div className="sm:col-span-3">
+            {books.length > 0 && (
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">Book</label>
+                <select
+                  value={selectedBook?.bookKey || ''}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    const nextBook = books.find((b) => b.bookKey === nextKey);
+                    const firstActId = nextBook?.acts?.[0]?.id;
+                    setDraft((prev) => {
+                      const next: Chapter = {
+                        ...prev,
+                        bookKey: nextKey,
+                        level: nextBook ? inferBookLevel(nextBook.bookKey, nextBook.level) : prev.level,
+                      };
+                      if (firstActId) {
+                        next.actId = firstActId;
+                      } else {
+                        delete next.actId;
+                      }
+                      return next;
+                    });
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
+                >
+                  {books.map((b) => (
+                    <option key={b.bookKey} value={b.bookKey}>
+                      {inferBookLevel(b.bookKey, b.level)} — {getBookDisplayTitle(b)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {bookActs.length > 0 && (
+              <div className={books.length > 0 ? 'sm:col-span-4' : 'sm:col-span-5'}>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">Act</label>
+                <select
+                  value={draft.actId || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraft((prev) => {
+                      if (!val) {
+                        const next = { ...prev };
+                        delete next.actId;
+                        return next;
+                      }
+                      return { ...prev, actId: val };
+                    });
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
+                >
+                  <option value="">No act (direct chapter)</option>
+                  {bookActs.map((act) => (
+                    <option key={act.id} value={act.id}>
+                      {getActDisplayTitle(act)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className={bookActs.length > 0 ? 'sm:col-span-3' : 'sm:col-span-2'}>
               <label className="block text-xs font-medium text-zinc-700 mb-1.5">CEFR Level</label>
               <select
                 value={draft.level}
@@ -283,23 +360,6 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
                     {lvl}
                   </option>
                 ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-medium text-zinc-700 mb-1.5">Part</label>
-              <select
-                value={draft.part}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    part: Number(e.target.value) as PartNumber,
-                  }))
-                }
-                className="w-full px-3 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:border-blue-600 text-zinc-900"
-              >
-                <option value={1}>Part 1</option>
-                <option value={2}>Part 2</option>
               </select>
             </div>
 
@@ -320,7 +380,7 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-4">
+            <div className={bookActs.length > 0 ? 'sm:col-span-10' : books.length > 0 ? 'sm:col-span-3' : 'sm:col-span-8'}>
               <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                 Chapter Title
               </label>

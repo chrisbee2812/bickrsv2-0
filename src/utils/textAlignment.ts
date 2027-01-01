@@ -36,6 +36,8 @@ export function createDefaultEnabledSections(): EnabledSectionsMap {
     transformation: false,
     chooseForm: false,
     written: true,
+    reviewPrevious: false,
+    miniMission: false,
     afterArticle: false,
   };
 }
@@ -63,9 +65,31 @@ export function createEmptyExercises(): ChapterExercises {
     transformation: [],
     chooseForm: [],
     written: [
-      { id: uid('wr'), prompt: '', guidance: '', minWords: 20, maxWords: 30, modelResponse: '' },
-      { id: uid('wr'), prompt: '', guidance: '', minWords: 20, maxWords: 30, modelResponse: '' },
+      {
+        id: uid('wr'),
+        title: '',
+        prompt: '',
+        consignes: [
+          'Utilisez le passé composé.',
+          "Utilisez l'imparfait pour les descriptions.",
+          'Employez au moins trois expressions étudiées dans ce chapitre.',
+        ],
+        guidance: '',
+        minWords: 60,
+        maxWords: 80,
+        modelResponse: '',
+      },
     ],
+    reviewPrevious: [],
+    miniMission: {
+      title: '',
+      scenario: '',
+      task: '',
+      tips: [],
+      minWords: 30,
+      maxWords: 50,
+      exampleResponse: '',
+    },
     afterArticle: {
       title: '',
       blocks: [],
@@ -75,15 +99,18 @@ export function createEmptyExercises(): ChapterExercises {
 
 export function createEmptyChapter(
   ownerId: string,
-  level: CefrLevel = 'A1',
+  level: CefrLevel = 'B1',
   part: PartNumber = 1,
   chapterNumber = 1,
   courseId: string = DEFAULT_COURSE_ID,
+  options?: { bookKey?: string; actId?: string },
 ): Chapter {
   return {
     id: uid('ch'),
     ownerId,
     courseId,
+    ...(options?.bookKey ? { bookKey: options.bookKey } : {}),
+    ...(options?.actId ? { actId: options.actId } : {}),
     title: '',
     subtitle: '',
     level,
@@ -268,6 +295,85 @@ export function normalizeFrenchAnswer(value: string): string {
     .replace(/\s+/g, ' ');
 }
 
+export function stripFrenchDiacritics(value: string): string {
+  return normalizeFrenchAnswer(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae');
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = Array.from({ length: n + 1 }, (_, j) => j);
+  const curr = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+export type TypedAnswerResult = 'correct' | 'typo' | 'accent' | 'grammar' | 'empty';
+
+/**
+ * Evaluates a learner's typed French answer against the expected answer and any
+ * accepted alternatives, distinguishing minor typing/accent slips from actual
+ * grammatical mistakes (wrong tense, stem, ending, or auxiliary).
+ */
+export function evaluateTypedFrenchAnswer(
+  userInput: string,
+  expectedAnswer: string,
+  acceptedAlternatives: string[] = [],
+): TypedAnswerResult {
+  const normUser = normalizeFrenchAnswer(userInput);
+  if (!normUser) return 'empty';
+
+  const candidates = [expectedAnswer, ...acceptedAlternatives]
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  if (candidates.length === 0) return 'grammar';
+
+  // Exact normalized match
+  for (const cand of candidates) {
+    if (normUser === normalizeFrenchAnswer(cand)) {
+      return 'correct';
+    }
+  }
+
+  // Accent / diacritic only mismatch (e.g. "mange" vs "mangé")
+  const userNoAccents = stripFrenchDiacritics(normUser);
+  for (const cand of candidates) {
+    if (userNoAccents === stripFrenchDiacritics(cand)) {
+      return 'accent';
+    }
+  }
+
+  // Minor typing error (1 char off on >= 4-char answer, or 2 chars off on >= 9-char phrase)
+  // Avoid flagging genuine French conjugation endings (e.g. "parle" vs "parla", "suis" vs "sais")
+  for (const cand of candidates) {
+    const normCand = normalizeFrenchAnswer(cand);
+    const maxLen = Math.max(normUser.length, normCand.length);
+    const dist = levenshteinDistance(userNoAccents, stripFrenchDiacritics(normCand));
+    if (
+      (maxLen >= 5 && dist === 1 && normUser.slice(-2) === normCand.slice(-2)) ||
+      (maxLen >= 10 && dist <= 2)
+    ) {
+      return 'typo';
+    }
+  }
+
+  return 'grammar';
+}
+
 export function countWords(text: string): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
@@ -411,11 +517,14 @@ export function createDefaultQuizBlockData(type: ExerciseSectionKey): unknown {
     case 'transformation':
     case 'chooseForm':
     case 'written':
+    case 'reviewPrevious':
       return [];
     case 'completez':
       return { allowWordReuse: false, wordBank: [], items: [] };
     case 'categories':
       return { categoryNames: ['Noms', 'Verbes', 'Adjectifs'], items: [] };
+    case 'miniMission':
+      return { title: '', scenario: '', task: '', tips: [], minWords: 30, maxWords: 50 };
     case 'afterArticle':
       return { title: '', blocks: [] };
   }

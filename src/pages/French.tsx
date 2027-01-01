@@ -4,13 +4,13 @@ import { BookMarked, BookOpen, Check, FileText, GraduationCap, Layers, Pencil, P
 import { auth, signInWithGoogle, signOutUser, testConnection } from '../firebase';
 import {
   EXERCISE_SECTIONS,
-  LEVEL_PARTS,
+  type BookAct,
+  type BookData,
   type BookIntroSection,
   type CefrLevel,
   type Chapter,
   type ChapterResponses,
   type ExerciseSectionKey,
-  type PartNumber,
   type SiteInfoPage,
 } from '../types';
 import { createEmptyChapter } from '../utils/textAlignment';
@@ -19,8 +19,14 @@ import {
   DEFAULT_COURSE_ID,
   getActiveCourses,
   getCourseById,
-  getScopedBookKey,
 } from '../config/languages';
+import {
+  buildCourseBookList,
+  getActDisplayTitle,
+  getBookDisplayTitle,
+  getChapterBookKey,
+  inferBookLevel,
+} from '../utils/books';
 import {
   DEFAULT_SITE_LOCALE,
   getActiveSiteLocales,
@@ -28,6 +34,7 @@ import {
   type SiteLocale,
 } from '../config/i18n';
 import {
+  deleteBookMetadata,
   deleteUserChapter,
   ensureUserProfile,
   fetchChapterProgress,
@@ -37,6 +44,7 @@ import {
   isAuthorUser,
   saveBookAppendixSections,
   saveBookIntroSections,
+  saveBookMetadata,
   saveBookTitle,
   saveChapterProgress,
   saveSiteInfoPage,
@@ -50,6 +58,7 @@ import { ChapterQuiz } from '../components/ChapterQuiz';
 import { ChapterEditor } from '../components/ChapterEditor';
 import { FrenchAccentBar } from '../components/FrenchAccentBar';
 import { BookIntroView } from '../components/BookIntroView';
+import { BookEditorModal } from '../components/BookEditorModal';
 import { HomePage } from '../components/HomePage';
 import { SiteInfoView } from '../components/SiteInfoView';
 
@@ -61,19 +70,14 @@ function WorkbookShell() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [booksData, setBooksData] = useState<
-    Record<
-      string,
-      {
-        title: string;
-        introSections: BookIntroSection[];
-        appendixSections: BookIntroSection[];
-      }
-    >
-  >({});
+  const [booksData, setBooksData] = useState<Record<string, BookData>>({});
   const [editingBookTitle, setEditingBookTitle] = useState(false);
   const [bookTitleDraft, setBookTitleDraft] = useState('');
   const [savingBookMeta, setSavingBookMeta] = useState(false);
+  const [bookModalState, setBookModalState] = useState<{
+    mode: 'create' | 'edit';
+    book?: BookData;
+  } | null>(null);
 
   const [siteInfoPages, setSiteInfoPages] = useState<Record<string, SiteInfoPage>>({});
   const [savingSiteInfo, setSavingSiteInfo] = useState(false);
@@ -85,7 +89,7 @@ function WorkbookShell() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [siteLocale, setSiteLocale] = useState<SiteLocale>(DEFAULT_SITE_LOCALE);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(DEFAULT_COURSE_ID);
-  const [selectedLevelPartKey, setSelectedLevelPartKey] = useState<string>('A1-1');
+  const [selectedBookKey, setSelectedBookKey] = useState<string | null>(null);
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
   const [mode, setMode] = useState<WorkspaceMode>('home');
   const [showTranslation, setShowTranslation] = useState(true);
@@ -127,18 +131,7 @@ function WorkbookShell() {
     };
 
     try {
-      let result: [
-        Chapter[],
-        Record<
-          string,
-          {
-            title: string;
-            introSections: BookIntroSection[];
-            appendixSections: BookIntroSection[];
-          }
-        >,
-        Record<string, SiteInfoPage>,
-      ];
+      let result: [Chapter[], Record<string, BookData>, Record<string, SiteInfoPage>];
       try {
         result = await attemptLoad();
       } catch (firstErr) {
@@ -155,11 +148,26 @@ function WorkbookShell() {
       setChapters(list);
       setBooksData(books);
       setSiteInfoPages(infoPages);
+
+      const defaultCourseBooks = buildCourseBookList(
+        DEFAULT_COURSE_ID,
+        books,
+        list.filter((c) => (c.courseId || DEFAULT_COURSE_ID) === DEFAULT_COURSE_ID),
+      );
+      const firstBookKey =
+        defaultCourseBooks[0]?.bookKey ||
+        (list[0] ? getChapterBookKey(list[0], DEFAULT_COURSE_ID) : null);
+
+      setSelectedBookKey((prev) =>
+        prev && (Boolean(books[prev]) || defaultCourseBooks.some((b) => b.bookKey === prev))
+          ? prev
+          : firstBookKey,
+      );
+
       if (list.length > 0) {
         setSelectedChapterId((prev) =>
           prev && list.some((c) => c.id === prev) ? prev : list[0].id,
         );
-        setSelectedLevelPartKey((prev) => prev || `${list[0].level}-${list[0].part}`);
         setMode((prev) => (prev === 'editor' && !isAuthorUser(currentUser) ? 'home' : prev));
       } else {
         setMode((prev) =>
@@ -187,6 +195,7 @@ function WorkbookShell() {
       if (!isAuthorUser(currentUser)) {
         setEditingChapter(null);
         setEditingBookTitle(false);
+        setBookModalState(null);
       }
       await loadWorkbook(currentUser);
     });
@@ -229,31 +238,44 @@ function WorkbookShell() {
     };
   }, [authReady, user, activeChapter]);
 
-  const activeLevelPartMeta = useMemo(
-    () => LEVEL_PARTS.find((lp) => lp.key === selectedLevelPartKey) || LEVEL_PARTS[0],
-    [selectedLevelPartKey],
+  const courseBooks = useMemo(
+    () => buildCourseBookList(selectedCourseId, booksData, courseChapters),
+    [selectedCourseId, booksData, courseChapters],
   );
 
-  const scopedBookKey = useMemo(
-    () => getScopedBookKey(activeLevelPartMeta.key, selectedCourseId),
-    [activeLevelPartMeta.key, selectedCourseId],
+  const activeBook = useMemo(
+    () => courseBooks.find((b) => b.bookKey === selectedBookKey) || courseBooks[0] || null,
+    [courseBooks, selectedBookKey],
   );
 
-  const activeBookData = useMemo(
-    () => booksData[scopedBookKey] || booksData[activeLevelPartMeta.key],
-    [booksData, scopedBookKey, activeLevelPartMeta.key],
+  const activeBookTitle = useMemo(
+    () => (activeBook ? getBookDisplayTitle(activeBook) : 'Books'),
+    [activeBook],
   );
 
-  const chaptersInSelectedPart = useMemo(
-    () =>
-      courseChapters
-        .filter(
-          (c) =>
-            c.level === activeLevelPartMeta.level && c.part === activeLevelPartMeta.part,
-        )
-        .sort((a, b) => a.chapterNumber - b.chapterNumber),
-    [courseChapters, activeLevelPartMeta],
+  const activeBookLevel = useMemo(
+    () => (activeBook ? inferBookLevel(activeBook.bookKey, activeBook.level) : 'B1'),
+    [activeBook],
   );
+
+  const activeBookChapters = useMemo(() => {
+    if (!activeBook) return [];
+    return courseChapters
+      .filter((c) => getChapterBookKey(c, selectedCourseId) === activeBook.bookKey)
+      .sort((a, b) => a.chapterNumber - b.chapterNumber);
+  }, [courseChapters, activeBook, selectedCourseId]);
+
+  const activeChapterBook = useMemo(() => {
+    if (!activeChapter) return null;
+    const key = getChapterBookKey(activeChapter, selectedCourseId);
+    return courseBooks.find((b) => b.bookKey === key) || null;
+  }, [activeChapter, courseBooks, selectedCourseId]);
+
+  const activeChapterActLabel = useMemo(() => {
+    if (!activeChapter?.actId || !activeChapterBook?.acts?.length) return undefined;
+    const act = activeChapterBook.acts.find((a) => a.id === activeChapter.actId);
+    return act ? getActDisplayTitle(act) : undefined;
+  }, [activeChapter, activeChapterBook]);
 
   const enabledQuizCount = useMemo(() => {
     if (!activeChapter) return 0;
@@ -272,20 +294,37 @@ function WorkbookShell() {
   };
 
   const handleStartNewChapter = useCallback(
-    (level: CefrLevel = activeLevelPartMeta.level, part: PartNumber = activeLevelPartMeta.part) => {
+    (bookKey?: string, actId?: string) => {
       if (!user || !isAuthor) return;
-      const existingInPart = courseChapters.filter((c) => c.level === level && c.part === part);
+      const targetBookKey = bookKey || activeBook?.bookKey;
+      if (!targetBookKey) {
+        setBookModalState({ mode: 'create' });
+        return;
+      }
+      const targetBook = courseBooks.find((b) => b.bookKey === targetBookKey) || activeBook;
+      const targetLevel = targetBook
+        ? inferBookLevel(targetBook.bookKey, targetBook.level)
+        : 'B1';
+      const existingInBook = courseChapters.filter(
+        (c) => getChapterBookKey(c, selectedCourseId) === targetBookKey,
+      );
+      const relevant = actId
+        ? existingInBook.filter((c) => c.actId === actId)
+        : existingInBook;
       const nextNum =
-        existingInPart.length > 0
-          ? Math.max(...existingInPart.map((c) => c.chapterNumber)) + 1
+        relevant.length > 0
+          ? Math.max(...relevant.map((c) => c.chapterNumber)) + 1
           : 1;
-      const draft = createEmptyChapter(user.uid, level, part, nextNum, selectedCourseId);
-      setSelectedLevelPartKey(`${level}-${part}`);
+      const draft = createEmptyChapter(user.uid, targetLevel, 1, nextNum, selectedCourseId, {
+        bookKey: targetBookKey,
+        actId,
+      });
+      setSelectedBookKey(targetBookKey);
       setEditingChapter(draft);
       setIsNewChapter(true);
       setMode('editor');
     },
-    [user, isAuthor, courseChapters, activeLevelPartMeta, selectedCourseId],
+    [user, isAuthor, activeBook, courseBooks, courseChapters, selectedCourseId],
   );
 
   const handleEditActiveChapter = () => {
@@ -305,7 +344,7 @@ function WorkbookShell() {
         return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
       });
       setSelectedChapterId(saved.id);
-      setSelectedLevelPartKey(`${saved.level}-${saved.part}`);
+      setSelectedBookKey(getChapterBookKey(saved, selectedCourseId));
       setEditingChapter(null);
       setIsNewChapter(false);
       setMode('reader');
@@ -319,11 +358,25 @@ function WorkbookShell() {
     setIsSaving(true);
     try {
       await deleteUserChapter(user.uid, chapterId);
+      const deleted = chapters.find((c) => c.id === chapterId);
+      const deletedBookKey = deleted
+        ? getChapterBookKey(deleted, selectedCourseId)
+        : activeBook?.bookKey;
       const remaining = chapters.filter((c) => c.id !== chapterId);
+      const remainingInBook = remaining.filter(
+        (c) =>
+          (c.courseId || DEFAULT_COURSE_ID) === selectedCourseId &&
+          getChapterBookKey(c, selectedCourseId) === deletedBookKey,
+      );
       setChapters(remaining);
       setEditingChapter(null);
-      setSelectedChapterId(remaining[0]?.id || null);
-      setMode(remaining.length > 0 ? 'reader' : 'library');
+      if (remainingInBook.length > 0) {
+        setSelectedChapterId(remainingInBook[0].id);
+        setMode('reader');
+      } else {
+        setSelectedChapterId(remaining[0]?.id || null);
+        setMode('library');
+      }
     } finally {
       setIsSaving(false);
     }
@@ -337,7 +390,7 @@ function WorkbookShell() {
       const saved = await saveUserChapter(user.uid, sample, true);
       setChapters((prev) => [...prev, saved]);
       setSelectedChapterId(saved.id);
-      setSelectedLevelPartKey('A1-1');
+      setSelectedBookKey(getChapterBookKey(saved, selectedCourseId));
       setMode('reader');
     } finally {
       setIsSaving(false);
@@ -357,21 +410,27 @@ function WorkbookShell() {
   };
 
   const handleSaveBookTitle = async () => {
-    if (!user || !isAuthor) return;
+    if (!user || !isAuthor || !activeBook) return;
+    const targetKey = activeBook.bookKey;
     setSavingBookMeta(true);
     try {
       const savedTitle = await saveBookTitle(
         user.uid,
-        scopedBookKey,
+        targetKey,
         bookTitleDraft,
         selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [scopedBookKey]: {
+        [targetKey]: {
+          ...activeBook,
+          ...prev[targetKey],
+          bookKey: targetKey,
+          courseId: selectedCourseId,
           title: savedTitle,
-          introSections: prev[scopedBookKey]?.introSections || [],
-          appendixSections: prev[scopedBookKey]?.appendixSections || [],
+          introSections: prev[targetKey]?.introSections || activeBook.introSections || [],
+          appendixSections:
+            prev[targetKey]?.appendixSections || activeBook.appendixSections || [],
         },
       }));
       setEditingBookTitle(false);
@@ -381,24 +440,29 @@ function WorkbookShell() {
   };
 
   const handleSaveBookIntroSections = async (sections: BookIntroSection[]) => {
-    if (!user || !isAuthor) return;
+    if (!user || !isAuthor || !activeBook) return;
+    const targetKey = activeBook.bookKey;
     setSavingBookMeta(true);
     try {
-      const currentTitle =
-        activeBookData?.title?.trim() || activeLevelPartMeta.subtitle;
+      const currentTitle = activeBookTitle;
       const savedSections = await saveBookIntroSections(
         user.uid,
-        scopedBookKey,
+        targetKey,
         currentTitle,
         sections,
         selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [scopedBookKey]: {
-          title: prev[scopedBookKey]?.title || currentTitle,
+        [targetKey]: {
+          ...activeBook,
+          ...prev[targetKey],
+          bookKey: targetKey,
+          courseId: selectedCourseId,
+          title: prev[targetKey]?.title || currentTitle,
           introSections: savedSections,
-          appendixSections: prev[scopedBookKey]?.appendixSections || [],
+          appendixSections:
+            prev[targetKey]?.appendixSections || activeBook.appendixSections || [],
         },
       }));
     } finally {
@@ -407,26 +471,79 @@ function WorkbookShell() {
   };
 
   const handleSaveBookAppendixSections = async (sections: BookIntroSection[]) => {
-    if (!user || !isAuthor) return;
+    if (!user || !isAuthor || !activeBook) return;
+    const targetKey = activeBook.bookKey;
     setSavingBookMeta(true);
     try {
-      const currentTitle =
-        activeBookData?.title?.trim() || activeLevelPartMeta.subtitle;
+      const currentTitle = activeBookTitle;
       const savedSections = await saveBookAppendixSections(
         user.uid,
-        scopedBookKey,
+        targetKey,
         currentTitle,
         sections,
         selectedCourseId,
       );
       setBooksData((prev) => ({
         ...prev,
-        [scopedBookKey]: {
-          title: prev[scopedBookKey]?.title || currentTitle,
-          introSections: prev[scopedBookKey]?.introSections || [],
+        [targetKey]: {
+          ...activeBook,
+          ...prev[targetKey],
+          bookKey: targetKey,
+          courseId: selectedCourseId,
+          title: prev[targetKey]?.title || currentTitle,
+          introSections: prev[targetKey]?.introSections || activeBook.introSections || [],
           appendixSections: savedSections,
         },
       }));
+    } finally {
+      setSavingBookMeta(false);
+    }
+  };
+
+  const handleSaveBookModal = async (payload: {
+    bookKey: string;
+    title: string;
+    subtitle: string;
+    level: CefrLevel;
+    order: number;
+    acts: BookAct[];
+  }) => {
+    if (!user || !isAuthor) return;
+    setSavingBookMeta(true);
+    try {
+      const existing = booksData[payload.bookKey];
+      const saved = await saveBookMetadata(user.uid, {
+        ...payload,
+        courseId: selectedCourseId,
+        introSections: existing?.introSections || [],
+        appendixSections: existing?.appendixSections || [],
+      });
+      setBooksData((prev) => ({
+        ...prev,
+        [saved.bookKey]: saved,
+      }));
+      setSelectedBookKey(saved.bookKey);
+      setEditingBookTitle(false);
+      setBookModalState(null);
+      setMode('library');
+    } finally {
+      setSavingBookMeta(false);
+    }
+  };
+
+  const handleDeleteBook = async (bookKey: string) => {
+    if (!user || !isAuthor) return;
+    setSavingBookMeta(true);
+    try {
+      await deleteBookMetadata(bookKey);
+      const nextBooksData = { ...booksData };
+      delete nextBooksData[bookKey];
+      setBooksData(nextBooksData);
+      const remaining = buildCourseBookList(selectedCourseId, nextBooksData, courseChapters);
+      setSelectedBookKey(remaining[0]?.bookKey || null);
+      setEditingBookTitle(false);
+      setBookModalState(null);
+      setMode('library');
     } finally {
       setSavingBookMeta(false);
     }
@@ -436,6 +553,8 @@ function WorkbookShell() {
     setSelectedCourseId(courseId);
     setEditingBookTitle(false);
     const matching = chapters.filter((c) => (c.courseId || DEFAULT_COURSE_ID) === courseId);
+    const nextCourseBooks = buildCourseBookList(courseId, booksData, matching);
+    setSelectedBookKey(nextCourseBooks[0]?.bookKey || null);
     if (matching.length > 0) {
       setSelectedChapterId((prev) =>
         prev && matching.some((c) => c.id === prev) ? prev : matching[0].id,
@@ -653,6 +772,7 @@ function WorkbookShell() {
           <HomePage
             copy={siteCopy}
             courses={activeCourses}
+            booksData={booksData}
             chapters={chapters}
             onOpenCourse={handleOpenCourse}
             onOpenInfo={() => setMode('info')}
@@ -691,6 +811,7 @@ function WorkbookShell() {
         ) : isAuthor && mode === 'editor' && editingChapter ? (
           <ChapterEditor
             initialChapter={editingChapter}
+            books={courseBooks}
             course={activeCourse}
             isNew={isNewChapter}
             isSaving={isSaving}
@@ -704,46 +825,52 @@ function WorkbookShell() {
         ) : (
           <div className="flex flex-col lg:flex-row gap-6 items-start">
             <CurriculumSidebar
+              books={courseBooks}
               chapters={courseChapters}
-              booksData={booksData}
               courses={activeCourses}
               selectedCourseId={selectedCourseId}
               onSelectCourse={(courseId) => {
                 setSelectedCourseId(courseId);
-                setSelectedLevelPartKey('A1-1');
+                const nextBooks = buildCourseBookList(
+                  courseId,
+                  booksData,
+                  chapters.filter((c) => (c.courseId || DEFAULT_COURSE_ID) === courseId),
+                );
+                setSelectedBookKey(nextBooks[0]?.bookKey || null);
                 setSelectedChapterId(null);
                 setEditingBookTitle(false);
                 setMode('library');
               }}
-              selectedLevelPartKey={selectedLevelPartKey}
+              selectedBookKey={activeBook?.bookKey || null}
               selectedChapterId={selectedChapterId}
               isIntroActive={mode === 'intro'}
               isAppendixActive={mode === 'appendix'}
               canEdit={isAuthor}
               isSignedIn={Boolean(user)}
               userName={user?.displayName || user?.email || 'Learner'}
-              onSelectLevelPart={(key) => {
-                setSelectedLevelPartKey(key);
+              onSelectBook={(key) => {
+                setSelectedBookKey(key);
                 setEditingBookTitle(false);
                 setMode('library');
               }}
               onSelectIntro={(key) => {
-                setSelectedLevelPartKey(key);
+                setSelectedBookKey(key);
                 setEditingBookTitle(false);
                 setMode('intro');
               }}
               onSelectAppendix={(key) => {
-                setSelectedLevelPartKey(key);
+                setSelectedBookKey(key);
                 setEditingBookTitle(false);
                 setMode('appendix');
               }}
               onSelectChapter={(ch) => {
                 setSelectedChapterId(ch.id);
-                setSelectedLevelPartKey(`${ch.level}-${ch.part}`);
+                setSelectedBookKey(getChapterBookKey(ch, selectedCourseId));
                 setEditingBookTitle(false);
                 setMode('reader');
               }}
-              onCreateChapterInPart={(lvl, part) => handleStartNewChapter(lvl, part)}
+              onCreateBook={() => setBookModalState({ mode: 'create' })}
+              onCreateChapterInBook={(bookKey, actId) => handleStartNewChapter(bookKey, actId)}
               onSignIn={handleSignIn}
               onSignOut={signOutUser}
             />
@@ -803,254 +930,458 @@ function WorkbookShell() {
               </div>
 
               {/* BOOK INTRODUCTION VIEW */}
-              {mode === 'intro' && (
+              {mode === 'intro' && activeBook && (
                 <BookIntroView
                   variant="intro"
-                  levelPartLabel={activeLevelPartMeta.label}
-                  bookTitle={
-                    activeBookData?.title?.trim() || activeLevelPartMeta.subtitle
-                  }
-                  sections={activeBookData?.introSections || []}
+                  levelPartLabel={activeBookLevel}
+                  bookTitle={activeBookTitle}
+                  sections={activeBook.introSections || []}
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookIntroSections}
                   onEditingChange={setIsEditingBookIntro}
                   onStartChapterOne={
-                    chaptersInSelectedPart.length > 0
+                    activeBookChapters.length > 0
                       ? () => {
-                          setSelectedChapterId(chaptersInSelectedPart[0].id);
+                          setSelectedChapterId(activeBookChapters[0].id);
                           setMode('reader');
                         }
                       : undefined
                   }
                 />
               )}
+              {mode === 'intro' && !activeBook && (
+                <div className="bg-white border border-zinc-200 rounded-xl p-10 text-center space-y-3">
+                  <p className="text-sm text-zinc-700">Create a book first to add its introduction.</p>
+                  {isAuthor && (
+                    <button
+                      type="button"
+                      onClick={() => setBookModalState({ mode: 'create' })}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create First Book
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* BOOK APPENDIX VIEW */}
-              {mode === 'appendix' && (
+              {mode === 'appendix' && activeBook && (
                 <BookIntroView
                   variant="appendix"
-                  levelPartLabel={activeLevelPartMeta.label}
-                  bookTitle={
-                    activeBookData?.title?.trim() || activeLevelPartMeta.subtitle
-                  }
-                  sections={activeBookData?.appendixSections || []}
+                  levelPartLabel={activeBookLevel}
+                  bookTitle={activeBookTitle}
+                  sections={activeBook.appendixSections || []}
                   canEdit={isAuthor}
                   isSaving={savingBookMeta}
                   onSaveSections={handleSaveBookAppendixSections}
                   onEditingChange={setIsEditingBookAppendix}
                   onStartChapterOne={
-                    chaptersInSelectedPart.length > 0
+                    activeBookChapters.length > 0
                       ? () => {
-                          setSelectedChapterId(chaptersInSelectedPart[0].id);
+                          setSelectedChapterId(activeBookChapters[0].id);
                           setMode('reader');
                         }
                       : undefined
                   }
                 />
               )}
+              {mode === 'appendix' && !activeBook && (
+                <div className="bg-white border border-zinc-200 rounded-xl p-10 text-center space-y-3">
+                  <p className="text-sm text-zinc-700">Create a book first to add its appendix.</p>
+                  {isAuthor && (
+                    <button
+                      type="button"
+                      onClick={() => setBookModalState({ mode: 'create' })}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create First Book
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* LIBRARY VIEW */}
               {mode === 'library' && (
                 <div className="bg-white border border-zinc-200 rounded-xl p-6 sm:p-8 space-y-6">
-                  <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-200">
-                    <div className="flex-1 min-w-60">
-                      <div className="text-xs font-mono text-blue-700">
-                        {activeLevelPartMeta.label}
+                  {!activeBook ? (
+                    <div className="py-12 text-center space-y-4">
+                      <Layers className="w-9 h-9 text-zinc-300 mx-auto" />
+                      <div className="space-y-1">
+                        <h1 className="font-serif text-2xl font-semibold text-zinc-900">
+                          No books yet
+                        </h1>
+                        <p className="text-sm text-zinc-500 max-w-md mx-auto">
+                          {isAuthor
+                            ? 'Create your first book (for example B1), optionally split it into acts, and add chapters as you write.'
+                            : 'Published books for this language will appear here soon.'}
+                        </p>
                       </div>
-
-                      {isAuthor && editingBookTitle ? (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            maxLength={200}
-                            autoFocus
-                            value={bookTitleDraft}
-                            onChange={(e) => setBookTitleDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleSaveBookTitle();
-                              } else if (e.key === 'Escape') {
-                                setEditingBookTitle(false);
-                              }
-                            }}
-                            placeholder="Enter book title (e.g. Premiers Pas en France)"
-                            className="flex-1 min-w-55 max-w-md px-3 py-1.5 font-serif text-lg text-zinc-900 placeholder:text-zinc-500 bg-white border border-blue-400 rounded-lg focus:outline-none focus:border-blue-600"
-                          />
+                      {isAuthor && (
+                        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                           <button
                             type="button"
-                            disabled={savingBookMeta}
-                            onClick={handleSaveBookTitle}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60"
+                            onClick={() => setBookModalState({ mode: 'create' })}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
                           >
-                            <Check className="w-3.5 h-3.5" />
-                            Save
+                            <Plus className="w-3.5 h-3.5" />
+                            Create First Book
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingBookTitle(false)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-zinc-900">
-                            {activeBookData?.title?.trim() ||
-                              activeLevelPartMeta.subtitle}
-                          </h1>
-                          {isAuthor && (
+                          {selectedCourseId === DEFAULT_COURSE_ID && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setBookTitleDraft(
-                                  activeBookData?.title ??
-                                    activeLevelPartMeta.subtitle,
-                                );
-                                setEditingBookTitle(true);
-                              }}
-                              title="Edit book title"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-md transition-colors whitespace-nowrap"
+                              disabled={isSaving}
+                              onClick={handleLoadSampleChapter}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
                             >
-                              <Pencil className="w-3 h-3" />
-                              Rename Book
+                              <Sparkles className="w-3.5 h-3.5 text-blue-700" />
+                              Load Sample A1 Chapter
                             </button>
                           )}
                         </div>
                       )}
-
-                      <p className="text-sm text-zinc-500 mt-1">
-                        {chaptersInSelectedPart.length} chapter
-                        {chaptersInSelectedPart.length === 1 ? '' : 's'} in this book
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setMode('intro')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-blue-700" />
-                        Book Introduction (
-                        {(activeBookData?.introSections || []).filter(
-                          (s) => s.enabled,
-                        ).length}
-                        )
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMode('appendix')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <BookMarked className="w-3.5 h-3.5 text-blue-700" />
-                        Book Appendix (
-                        {(activeBookData?.appendixSections || []).filter(
-                          (s) => s.enabled,
-                        ).length}
-                        )
-                      </button>
-                      {isAuthor && courseChapters.length === 0 && selectedCourseId === DEFAULT_COURSE_ID && (
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={handleLoadSampleChapter}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-                          Load Sample A1 Chapter
-                        </button>
-                      )}
-                      {isAuthor && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleStartNewChapter(
-                              activeLevelPartMeta.level,
-                              activeLevelPartMeta.part,
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add Chapter to {activeLevelPartMeta.label}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {chaptersInSelectedPart.length === 0 ? (
-                    <div className="py-12 text-center">
-                      <Layers className="w-8 h-8 text-zinc-300 mx-auto mb-3" />
-                      <p className="text-sm font-medium text-zinc-800">
-                        No chapters in {activeLevelPartMeta.label} yet.
-                      </p>
-                      <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
-                        {isAuthor
-                          ? 'Create your first chapter with French text, align your English translation word-by-word or phrase-by-phrase, and enable any of the 13 exercise sections.'
-                          : 'Chapters for this book part will appear here once published.'}
-                      </p>
                     </div>
                   ) : (
-                    <div className="divide-y divide-zinc-100">
-                      {chaptersInSelectedPart.map((ch) => {
-                        const enabledCount =
-                          EXERCISE_SECTIONS.filter((s) => ch.enabledSections[s.key]).length +
-                          (ch.exercises.customBlocks || []).filter((b) => b.enabled).length;
-                        const tokenCount = ch.paragraphs.reduce(
-                          (acc, p) => acc + p.tokens.length,
-                          0,
-                        );
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-200">
+                        <div className="flex-1 min-w-60">
+                          <div className="text-xs font-mono text-blue-700">
+                            {activeBookLevel}
+                            {activeBook.acts && activeBook.acts.length > 0
+                              ? ` · ${activeBook.acts.length} act${activeBook.acts.length === 1 ? '' : 's'}`
+                              : ''}
+                          </div>
 
-                        return (
-                          <div
-                            key={ch.id}
-                            className="py-4 flex flex-wrap items-center justify-between gap-4"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-mono text-zinc-500 tabular-nums">
-                                Chapter {ch.chapterNumber} · {tokenCount} segments · {enabledCount}{' '}
-                                quiz sections
-                              </div>
-                              <h3 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
-                                {ch.title}
-                              </h3>
-                              {ch.subtitle && (
-                                <p className="text-xs text-zinc-500 mt-0.5">{ch.subtitle}</p>
+                          {isAuthor && editingBookTitle ? (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                maxLength={200}
+                                autoFocus
+                                value={bookTitleDraft}
+                                onChange={(e) => setBookTitleDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveBookTitle();
+                                  } else if (e.key === 'Escape') {
+                                    setEditingBookTitle(false);
+                                  }
+                                }}
+                                placeholder="Enter book title"
+                                className="flex-1 min-w-55 max-w-md px-3 py-1.5 font-serif text-lg text-zinc-900 placeholder:text-zinc-500 bg-white border border-blue-400 rounded-lg focus:outline-none focus:border-blue-600"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingBookMeta}
+                                onClick={handleSaveBookTitle}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-60"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBookTitle(false)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                              <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-zinc-900">
+                                {activeBookTitle}
+                              </h1>
+                              {isAuthor && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBookTitleDraft(activeBook.title ?? activeBookTitle);
+                                      setEditingBookTitle(true);
+                                    }}
+                                    title="Rename book title"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-md transition-colors whitespace-nowrap"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    Rename
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBookModalState({ mode: 'edit', book: activeBook })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap"
+                                  >
+                                    <Layers className="w-3 h-3" />
+                                    Edit Book &amp; Acts
+                                  </button>
+                                </>
                               )}
                             </div>
+                          )}
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedChapterId(ch.id);
-                                  setMode('reader');
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
-                              >
-                                <BookOpen className="w-3.5 h-3.5" />
-                                Read
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedChapterId(ch.id);
-                                  setMode('quiz');
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg"
-                              >
-                                <GraduationCap className="w-3.5 h-3.5" />
-                                Quiz
-                              </button>
+                          {activeBook.subtitle && (
+                            <p className="text-sm text-zinc-600 mt-1">{activeBook.subtitle}</p>
+                          )}
+
+                          <p className="text-xs text-zinc-500 mt-1.5">
+                            {activeBookChapters.length} chapter
+                            {activeBookChapters.length === 1 ? '' : 's'} in this book
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setMode('intro')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-blue-700" />
+                            Book Introduction (
+                            {(activeBook.introSections || []).filter((s) => s.enabled).length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMode('appendix')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            <BookMarked className="w-3.5 h-3.5 text-blue-700" />
+                            Book Appendix (
+                            {(activeBook.appendixSections || []).filter((s) => s.enabled).length})
+                          </button>
+                          {isAuthor && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleStartNewChapter(
+                                  activeBook.bookKey,
+                                  activeBook.acts?.[0]?.id,
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Add Chapter
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const acts = activeBook.acts || [];
+                        const renderChapterRow = (ch: Chapter) => {
+                          const enabledCount =
+                            EXERCISE_SECTIONS.filter((s) => ch.enabledSections[s.key]).length +
+                            (ch.exercises.customBlocks || []).filter((b) => b.enabled).length;
+                          const tokenCount = ch.paragraphs.reduce(
+                            (acc, p) => acc + p.tokens.length,
+                            0,
+                          );
+
+                          return (
+                            <div
+                              key={ch.id}
+                              className="py-3.5 flex flex-wrap items-center justify-between gap-4"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-mono text-zinc-500 tabular-nums">
+                                  Chapter {ch.chapterNumber} · {tokenCount} segments ·{' '}
+                                  {enabledCount} quiz sections
+                                </div>
+                                <h3 className="font-serif text-lg font-semibold text-zinc-900 mt-0.5">
+                                  {ch.title}
+                                </h3>
+                                {ch.subtitle && (
+                                  <p className="text-xs text-zinc-500 mt-0.5">{ch.subtitle}</p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedChapterId(ch.id);
+                                    setMode('reader');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                                >
+                                  <BookOpen className="w-3.5 h-3.5" />
+                                  Read
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedChapterId(ch.id);
+                                    setMode('quiz');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg"
+                                >
+                                  <GraduationCap className="w-3.5 h-3.5" />
+                                  Quiz
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        };
+
+                        if (acts.length > 0) {
+                          const actIds = new Set(acts.map((a) => a.id));
+                          const unassigned = activeBookChapters.filter(
+                            (ch) => !ch.actId || !actIds.has(ch.actId),
+                          );
+                          return (
+                            <div className="space-y-5">
+                              {acts.map((act) => {
+                                const actChapters = activeBookChapters.filter(
+                                  (ch) => ch.actId === act.id,
+                                );
+                                return (
+                                  <section
+                                    key={act.id}
+                                    className="border border-zinc-200 rounded-xl overflow-hidden"
+                                  >
+                                    <div className="px-4 sm:px-5 py-3 bg-[#FAF9F6] border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <h2 className="font-serif text-lg font-semibold text-zinc-900">
+                                          {getActDisplayTitle(act)}
+                                        </h2>
+                                        {act.subtitle && (
+                                          <p className="text-xs text-zinc-600 mt-0.5">
+                                            {act.subtitle}
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-3 shrink-0">
+                                        <span className="text-xs text-zinc-500 tabular-nums">
+                                          {actChapters.length} chapter
+                                          {actChapters.length === 1 ? '' : 's'}
+                                        </span>
+                                        {isAuthor && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleStartNewChapter(activeBook.bookKey, act.id)
+                                            }
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
+                                          >
+                                            <Plus className="w-3.5 h-3.5" />
+                                            Add Chapter
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="px-4 sm:px-5">
+                                      {actChapters.length === 0 ? (
+                                        <p className="py-5 text-xs text-zinc-500">
+                                          {isAuthor
+                                            ? 'No chapters in this act yet. Use “Add Chapter” above to start.'
+                                            : 'Chapters for this act will appear once published.'}
+                                        </p>
+                                      ) : (
+                                        <div className="divide-y divide-zinc-100">
+                                          {actChapters.map(renderChapterRow)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </section>
+                                );
+                              })}
+
+                              {unassigned.length > 0 && (
+                                <section className="border border-dashed border-zinc-300 rounded-xl overflow-hidden">
+                                  <div className="px-4 sm:px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+                                    <h2 className="font-serif text-base font-semibold text-zinc-800">
+                                      Unassigned Chapters
+                                    </h2>
+                                    <span className="text-xs text-zinc-500 tabular-nums">
+                                      {unassigned.length} chapter
+                                      {unassigned.length === 1 ? '' : 's'}
+                                    </span>
+                                  </div>
+                                  <div className="px-4 sm:px-5 divide-y divide-zinc-100">
+                                    {unassigned.map(renderChapterRow)}
+                                  </div>
+                                </section>
+                              )}
+
+                              {isAuthor && (
+                                <div className="flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBookModalState({ mode: 'edit', book: activeBook })
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+                                  >
+                                    <Layers className="w-3.5 h-3.5" />
+                                    Manage or Add Acts
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (activeBookChapters.length === 0) {
+                          return (
+                            <div className="py-12 text-center space-y-3">
+                              <Layers className="w-8 h-8 text-zinc-300 mx-auto" />
+                              <div className="space-y-1">
+                                <p className="text-sm font-medium text-zinc-800">
+                                  No chapters in {activeBookTitle} yet.
+                                </p>
+                                <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                                  {isAuthor
+                                    ? 'Add chapters directly here, or split this book into acts first (for example, 6 acts with ~5 chapters each).'
+                                    : 'Chapters for this book will appear here once published.'}
+                                </p>
+                              </div>
+                              {isAuthor && (
+                                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBookModalState({ mode: 'edit', book: activeBook })
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
+                                  >
+                                    <Layers className="w-3.5 h-3.5 text-blue-700" />
+                                    Organize into Acts
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="space-y-3">
+                            {isAuthor && (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBookModalState({ mode: 'edit', book: activeBook })
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors"
+                                >
+                                  <Layers className="w-3.5 h-3.5" />
+                                  Organize into Acts
+                                </button>
+                              </div>
+                            )}
+                            <div className="divide-y divide-zinc-100">
+                              {activeBookChapters.map(renderChapterRow)}
                             </div>
                           </div>
                         );
-                      })}
-                    </div>
+                      })()}
+                    </>
                   )}
                 </div>
               )}
@@ -1063,18 +1394,11 @@ function WorkbookShell() {
                       chapter={activeChapter}
                       course={activeCourse}
                       bookTitle={
-                        booksData[
-                          getScopedBookKey(
-                            `${activeChapter.level}-${activeChapter.part}`,
-                            activeChapter.courseId || selectedCourseId,
-                          )
-                        ]?.title?.trim() ||
-                        booksData[`${activeChapter.level}-${activeChapter.part}`]?.title?.trim() ||
-                        LEVEL_PARTS.find(
-                          (lp) =>
-                            lp.level === activeChapter.level && lp.part === activeChapter.part,
-                        )?.subtitle
+                        activeChapterBook
+                          ? getBookDisplayTitle(activeChapterBook)
+                          : activeBookTitle
                       }
+                      actLabel={activeChapterActLabel}
                       canEdit={isAuthor}
                       showTranslation={showTranslation}
                       onToggleTranslation={() => setShowTranslation((prev) => !prev)}
@@ -1091,20 +1415,23 @@ function WorkbookShell() {
                       </p>
                       {isAuthor && (
                         <div className="mt-4 flex justify-center gap-3">
-                          <button
-                            type="button"
-                            onClick={handleLoadSampleChapter}
-                            className="px-4 py-2 text-xs font-medium text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg"
-                          >
-                            Load Sample A1 Chapter
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleStartNewChapter('A1', 1)}
-                            className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
-                          >
-                            Create Chapter
-                          </button>
+                          {activeBook ? (
+                            <button
+                              type="button"
+                              onClick={() => handleStartNewChapter(activeBook.bookKey)}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                            >
+                              Create Chapter
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setBookModalState({ mode: 'create' })}
+                              className="px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                            >
+                              Create First Book
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1146,10 +1473,32 @@ function WorkbookShell() {
         )}
       </main>
 
+      {isAuthor && bookModalState && (
+        <BookEditorModal
+          mode={bookModalState.mode}
+          initialBook={bookModalState.book}
+          defaultOrder={courseBooks.length + 1}
+          chapterCountInBook={
+            bookModalState.book
+              ? courseChapters.filter(
+                  (c) =>
+                    getChapterBookKey(c, selectedCourseId) ===
+                    bookModalState.book!.bookKey,
+                ).length
+              : 0
+          }
+          isSaving={savingBookMeta}
+          onSave={handleSaveBookModal}
+          onDelete={bookModalState.mode === 'edit' ? handleDeleteBook : undefined}
+          onClose={() => setBookModalState(null)}
+        />
+      )}
+
       {(mode === 'quiz' ||
         mode === 'editor' ||
         (isAuthor &&
-          ((mode === 'intro' && isEditingBookIntro) ||
+          (Boolean(bookModalState) ||
+            (mode === 'intro' && isEditingBookIntro) ||
             (mode === 'appendix' && isEditingBookAppendix) ||
             (mode === 'info' && isEditingSiteInfo) ||
             (mode === 'library' && editingBookTitle)))) && <FrenchAccentBar />}

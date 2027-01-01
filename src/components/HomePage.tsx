@@ -2,12 +2,14 @@ import React from 'react';
 import { ArrowRight, BookOpen, Info } from 'lucide-react';
 import type { SiteCopy } from '../config/i18n';
 import type { LanguageCourse } from '../config/languages';
-import type { Chapter } from '../types';
+import type { BookData, Chapter } from '../types';
 import { DEFAULT_COURSE_ID } from '../config/languages';
+import { buildCourseBookList, formatCourseLevelRange } from '../utils/books';
 
 interface HomePageProps {
   copy: SiteCopy;
   courses: LanguageCourse[];
+  booksData: Record<string, BookData>;
   chapters: Chapter[];
   onOpenCourse: (courseId: string) => void;
   onOpenInfo: () => void;
@@ -16,6 +18,7 @@ interface HomePageProps {
 export const HomePage: React.FC<HomePageProps> = ({
   copy,
   courses,
+  booksData,
   chapters,
   onOpenCourse,
   onOpenInfo,
@@ -74,9 +77,12 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {courses.map((course) => {
-            const courseChapterCount = chapters.filter(
+            const courseChapters = chapters.filter(
               (c) => (c.courseId || DEFAULT_COURSE_ID) === course.id,
-            ).length;
+            );
+            const courseChapterCount = courseChapters.length;
+            const courseBooks = buildCourseBookList(course.id, booksData, courseChapters);
+            const rangeLabel = formatCourseLevelRange(courseBooks);
 
             return (
               <button
@@ -89,7 +95,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
                     <span className="font-medium text-blue-700">{course.shortLabel}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{copy.home.levelsRange}</span>
+                    <span>{rangeLabel}</span>
                   </div>
                   <h3 className="font-serif text-2xl font-semibold text-zinc-900 group-hover:text-blue-800 transition-colors">
                     {course.label}

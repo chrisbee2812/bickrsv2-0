@@ -54,6 +54,10 @@ service cloud.firestore {
       return val is string && val.size() >= 2 && val.size() <= 10 && val.matches('^[a-z]{2}(-[a-zA-Z]{2})?$');
     }
 
+    function isValidBookKey(val) {
+      return val is string && val.size() >= 1 && val.size() <= 64 && val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidAudioTrack(track) {
       return track is map
         && track.keys().hasOnly(['url', 'fileName', 'label', 'duration'])
@@ -78,7 +82,7 @@ service cloud.firestore {
           'exercises', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
+          'ownerId', 'courseId', 'bookKey', 'actId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
           'exercises', 'audio', 'accessTier', 'isPublished', 'createdAt', 'updatedAt'
         ])
@@ -86,6 +90,8 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && (!('courseId' in data) || isValidCourseId(data.courseId))
+        && (!('bookKey' in data) || isValidBookKey(data.bookKey))
+        && (!('actId' in data) || isValidId(data.actId))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.subtitle is string && data.subtitle.size() <= 300
         && data.level is string && data.level.size() <= 4 && data.level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
@@ -95,8 +101,8 @@ service cloud.firestore {
         && data.englishRawText is string && data.englishRawText.size() <= 50000
         && data.paragraphs is list && data.paragraphs.size() <= 200
         && (data.paragraphs.size() == 0 || data.paragraphs[0] is map)
-        && data.enabledSections is map && data.enabledSections.keys().size() <= 20
-        && data.exercises is map && data.exercises.keys().size() <= 20
+        && data.enabledSections is map && data.enabledSections.keys().size() <= 25
+        && data.exercises is map && data.exercises.keys().size() <= 30
         && (!('audio' in data) || isValidChapterAudio(data.audio))
         && (!('accessTier' in data) || isValidAccessTier(data.accessTier))
         && (!('isPublished' in data) || data.isPublished is bool)
@@ -111,13 +117,15 @@ service cloud.firestore {
           'exercises', 'isPublished', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
+          'ownerId', 'courseId', 'bookKey', 'actId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
           'exercises', 'audio', 'accessTier', 'isPublished', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
         && (!('courseId' in data) || isValidCourseId(data.courseId))
+        && (!('bookKey' in data) || isValidBookKey(data.bookKey))
+        && (!('actId' in data) || isValidId(data.actId))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.subtitle is string && data.subtitle.size() <= 300
         && data.level is string && data.level.size() <= 4 && data.level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
@@ -127,8 +135,8 @@ service cloud.firestore {
         && data.englishRawText is string && data.englishRawText.size() <= 50000
         && data.paragraphs is list && data.paragraphs.size() <= 200
         && (data.paragraphs.size() == 0 || data.paragraphs[0] is map)
-        && data.enabledSections is map && data.enabledSections.keys().size() <= 20
-        && data.exercises is map && data.exercises.keys().size() <= 20
+        && data.enabledSections is map && data.enabledSections.keys().size() <= 25
+        && data.exercises is map && data.exercises.keys().size() <= 30
         && (!('audio' in data) || isValidChapterAudio(data.audio))
         && (!('accessTier' in data) || isValidAccessTier(data.accessTier))
         && data.isPublished is bool
@@ -148,8 +156,8 @@ service cloud.firestore {
         && data.ownerId == userId
         && data.chapterId is string && data.chapterId.size() >= 1 && data.chapterId.size() <= 128
         && data.chapterId == chapterId
-        && data.responses is map && data.responses.keys().size() <= 25
-        && data.completedSections is list && data.completedSections.size() <= 20
+        && data.responses is map && data.responses.keys().size() <= 35
+        && data.completedSections is list && data.completedSections.size() <= 30
         && (data.completedSections.size() == 0 || data.completedSections[0] is string)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -157,15 +165,22 @@ service cloud.firestore {
 
     function isValidBookMetadata(data, userId, bookId) {
       return data.keys().hasAll(['ownerId', 'bookKey', 'title', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'bookKey', 'courseId', 'title', 'introSections', 'appendixSections', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'bookKey', 'courseId', 'title', 'subtitle', 'level', 'order', 'acts', 'introSections', 'appendixSections', 'isPublished', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
-        && data.bookKey is string && data.bookKey.size() <= 32
+        && isValidBookKey(data.bookKey)
         && data.bookKey == bookId
-        && data.bookKey.matches('^([a-z]{2}-[a-z]{2}__)?(A1|A2|B1|B2|C1|C2)-[12]$')
         && (!('courseId' in data) || isValidCourseId(data.courseId))
         && data.title is string && data.title.size() <= 200
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300))
+        && (!('level' in data) || (data.level is string && data.level.size() <= 4 && data.level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']))
+        && (!('order' in data) || (data.order is int && data.order >= 0 && data.order <= 9999))
+        && (!('acts' in data) || (
+          data.acts is list
+          && data.acts.size() <= 50
+          && (data.acts.size() == 0 || data.acts[0] is map)
+        ))
         && (!('introSections' in data) || (
           data.introSections is list
           && data.introSections.size() <= 40
@@ -183,14 +198,21 @@ service cloud.firestore {
 
     function isValidSharedBookMetadata(data, bookId) {
       return data.keys().hasAll(['ownerId', 'bookKey', 'title', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'bookKey', 'courseId', 'title', 'introSections', 'appendixSections', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'bookKey', 'courseId', 'title', 'subtitle', 'level', 'order', 'acts', 'introSections', 'appendixSections', 'isPublished', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
-        && data.bookKey is string && data.bookKey.size() <= 32
+        && isValidBookKey(data.bookKey)
         && data.bookKey == bookId
-        && data.bookKey.matches('^([a-z]{2}-[a-z]{2}__)?(A1|A2|B1|B2|C1|C2)-[12]$')
         && (!('courseId' in data) || isValidCourseId(data.courseId))
         && data.title is string && data.title.size() <= 200
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300))
+        && (!('level' in data) || (data.level is string && data.level.size() <= 4 && data.level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']))
+        && (!('order' in data) || (data.order is int && data.order >= 0 && data.order <= 9999))
+        && (!('acts' in data) || (
+          data.acts is list
+          && data.acts.size() <= 50
+          && (data.acts.size() == 0 || data.acts[0] is map)
+        ))
         && (!('introSections' in data) || (
           data.introSections is list
           && data.introSections.size() <= 40
@@ -262,7 +284,7 @@ service cloud.firestore {
         && incoming().bookKey == existing().bookKey
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'introSections', 'appendixSections', 'isPublished', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'subtitle', 'level', 'order', 'acts', 'introSections', 'appendixSections', 'isPublished', 'updatedAt']);
       allow delete: if isValidId(bookId) && isAuthor();
     }
 
@@ -282,7 +304,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
+          'courseId', 'bookKey', 'actId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
           'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
           'exercises', 'audio', 'accessTier', 'isPublished', 'updatedAt'
         ]);
@@ -325,7 +347,7 @@ service cloud.firestore {
           && incoming().bookKey == existing().bookKey
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'introSections', 'appendixSections', 'isPublished', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'subtitle', 'level', 'order', 'acts', 'introSections', 'appendixSections', 'isPublished', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(bookId) && isOwner(userId);
       }
 
@@ -348,7 +370,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'courseId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
+            'courseId', 'bookKey', 'actId', 'title', 'subtitle', 'level', 'part', 'chapterNumber',
             'frenchRawText', 'englishRawText', 'paragraphs', 'enabledSections',
             'exercises', 'audio', 'accessTier', 'isPublished', 'updatedAt'
           ]);

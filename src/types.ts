@@ -60,14 +60,18 @@ export type ExerciseSectionKey =
   | 'transformation'
   | 'chooseForm'
   | 'written'
+  | 'reviewPrevious'
+  | 'miniMission'
   | 'afterArticle';
 
 export const QUIZ_GROUPS = [
   'Compréhension de lecture',
   'Exercices de vocabulaire',
-  'Expressions utiles',
   'Grammaire',
+  'Expressions utiles',
   'Production écrite',
+  'Révision des chapitres précédents',
+  'Une petite mission',
   'Article & Notes',
 ] as const;
 
@@ -79,6 +83,7 @@ export interface SectionMetadata {
   englishSubtitle: string;
   group: QuizGroup;
   subsectionCode?: string;
+  hiddenByDefault?: boolean;
 }
 
 export const EXERCISE_SECTIONS: SectionMetadata[] = [
@@ -99,7 +104,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
   {
     key: 'choixMultiple',
     frenchTitle: 'Choix multiple',
-    englishSubtitle: 'Three options per question',
+    englishSubtitle: 'Four options per question',
     group: 'Compréhension de lecture',
     subsectionCode: 'C',
   },
@@ -109,6 +114,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Two-option choice (optional)',
     group: 'Compréhension de lecture',
     subsectionCode: 'D',
+    hiddenByDefault: true,
   },
   {
     key: 'vocabMatching',
@@ -130,6 +136,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Match French word to French definition (optional)',
     group: 'Exercices de vocabulaire',
     subsectionCode: 'C',
+    hiddenByDefault: true,
   },
   {
     key: 'categories',
@@ -137,11 +144,12 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Sort words into categories (optional)',
     group: 'Exercices de vocabulaire',
     subsectionCode: 'D',
+    hiddenByDefault: true,
   },
   {
     key: 'usefulExpressions',
     frenchTitle: 'Expressions utiles',
-    englishSubtitle: 'French expressions with translation & explanation',
+    englishSubtitle: 'Expression, translation, explanation & example',
     group: 'Expressions utiles',
   },
   {
@@ -154,7 +162,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
   {
     key: 'grammarExercises',
     frenchTitle: 'Pratique',
-    englishSubtitle: 'Fill-in-the-blank & grammar practice',
+    englishSubtitle: 'Typed-answer practice with hints & explanations',
     group: 'Grammaire',
     subsectionCode: 'B',
   },
@@ -164,6 +172,7 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Change sentences between tenses (optional)',
     group: 'Grammaire',
     subsectionCode: 'C',
+    hiddenByDefault: true,
   },
   {
     key: 'chooseForm',
@@ -171,12 +180,25 @@ export const EXERCISE_SECTIONS: SectionMetadata[] = [
     englishSubtitle: 'Choose the right form (optional)',
     group: 'Grammaire',
     subsectionCode: 'D',
+    hiddenByDefault: true,
   },
   {
     key: 'written',
     frenchTitle: 'Production écrite',
-    englishSubtitle: 'Guided writing prompts (AI-checked)',
+    englishSubtitle: 'Guided writing task with 5-criterion AI feedback',
     group: 'Production écrite',
+  },
+  {
+    key: 'reviewPrevious',
+    frenchTitle: 'Révision des chapitres précédents',
+    englishSubtitle: 'Spaced retrieval questions from earlier chapters (optional)',
+    group: 'Révision des chapitres précédents',
+  },
+  {
+    key: 'miniMission',
+    frenchTitle: 'Une petite mission',
+    englishSubtitle: 'Optional real-life communication task',
+    group: 'Une petite mission',
   },
   {
     key: 'afterArticle',
@@ -231,10 +253,21 @@ export interface BookIntroSection {
   blocks: ContentBlock[];
 }
 
+export interface BookAct {
+  id: string;
+  number: number;
+  title: string;
+  subtitle?: string;
+}
+
 export interface BookData {
   bookKey: string;
   courseId?: string;
   title: string;
+  subtitle?: string;
+  level?: CefrLevel;
+  order?: number;
+  acts?: BookAct[];
   introSections: BookIntroSection[];
   appendixSections?: BookIntroSection[];
 }
@@ -255,8 +288,8 @@ export interface OpenQuestionItem {
 export interface MultipleChoiceItem {
   id: string;
   question: string;
-  options: [string, string, string];
-  correctIndex: 0 | 1 | 2;
+  options: string[];
+  correctIndex: 0 | 1 | 2 | 3;
 }
 
 export interface VocabPairItem {
@@ -289,6 +322,8 @@ export interface UsefulExpressionItem {
   french: string;
   english: string;
   note?: string;
+  example?: string;
+  exampleTranslation?: string;
 }
 
 export interface GrammarExample {
@@ -308,6 +343,7 @@ export interface GrammarTopic {
 }
 
 export type GrammarPracticeStyle = 'fillBlank' | 'multipleChoice' | 'rewrite';
+export type PracticeDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface GrammarExerciseItem {
   id: string;
@@ -315,8 +351,12 @@ export interface GrammarExerciseItem {
   sentenceWithBlank: string;
   answer: string;
   answers?: string[];
+  acceptedAlternatives?: string[];
   options?: string[];
   hint?: string;
+  explanation?: string;
+  grammarTopic?: string;
+  difficulty?: PracticeDifficulty;
 }
 
 export interface TransformationItem {
@@ -336,11 +376,37 @@ export interface ChooseFormItem {
 
 export interface WrittenPromptItem {
   id: string;
+  title?: string;
   prompt: string;
+  consignes?: string[];
   guidance?: string;
   minWords?: number;
   maxWords?: number;
   modelResponse?: string;
+}
+
+export interface ReviewQuestionItem {
+  id: string;
+  sourceChapterNumber?: number;
+  topic?: string;
+  style?: 'fillBlank' | 'multipleChoice';
+  question: string;
+  options?: string[];
+  correctIndex?: 0 | 1 | 2 | 3;
+  answer?: string;
+  acceptedAlternatives?: string[];
+  hint?: string;
+  explanation?: string;
+}
+
+export interface MiniMissionData {
+  title: string;
+  scenario: string;
+  task: string;
+  tips?: string[];
+  minWords?: number;
+  maxWords?: number;
+  exampleResponse?: string;
 }
 
 export interface AfterArticleData {
@@ -370,6 +436,8 @@ export interface ChapterExercises {
   transformation: TransformationItem[];
   chooseForm: ChooseFormItem[];
   written: WrittenPromptItem[];
+  reviewPrevious?: ReviewQuestionItem[];
+  miniMission?: MiniMissionData;
   afterArticle?: AfterArticleData;
   sectionPlacements?: Partial<Record<ExerciseSectionKey, QuizGroup>>;
   sectionIntros?: Partial<Record<ExerciseSectionKey, string>>;
@@ -397,6 +465,8 @@ export interface Chapter {
   id: string;
   ownerId: string;
   courseId?: string;
+  bookKey?: string;
+  actId?: string;
   title: string;
   subtitle: string;
   level: CefrLevel;
@@ -429,15 +499,34 @@ export interface AiCorrectionItem {
   explanation: string;
 }
 
+export interface AiRubricCriterion {
+  key: 'task' | 'grammar' | 'vocabulary' | 'coherence' | 'spelling';
+  label: string;
+  weight: number;
+  score: number;
+  comment: string;
+}
+
 export interface AiFrenchFeedback {
   verdict: 'excellent' | 'good' | 'needs_work';
   scoreLabel: string;
+  overallScore?: number;
+  rubric?: AiRubricCriterion[];
   comprehensionCheck: string;
   strengths: string;
   corrections: AiCorrectionItem[];
+  improvements?: string[];
   correctedVersion: string;
   nextTip: string;
+  attemptNumber?: number;
+  previousScore?: number;
   checkedAt?: string;
+}
+
+export interface TopicAccuracyStat {
+  correct: number;
+  attempts: number;
+  lastPracticedAt?: string;
 }
 
 export interface ChapterResponses {
@@ -455,6 +544,10 @@ export interface ChapterResponses {
   chooseForm?: Record<string, string>;
   written?: Record<string, string>;
   writtenFeedback?: Record<string, AiFrenchFeedback>;
+  reviewPrevious?: Record<string, string>;
+  miniMission?: string;
+  miniMissionFeedback?: AiFrenchFeedback;
+  grammarTopicStats?: Record<string, TopicAccuracyStat>;
   customBlocks?: Record<string, ChapterResponses>;
 }
 
