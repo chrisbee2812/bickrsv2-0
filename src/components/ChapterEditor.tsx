@@ -527,16 +527,17 @@ export const ChapterEditor: React.FC<ChapterEditorProps> = ({
               <div className="text-xs font-medium text-blue-700 mb-3">
                 Live Interlinear Reading Preview
               </div>
-              <div className="space-y-5 max-w-[74ch]">
+              <div className="space-y-7 max-w-[74ch]">
                 {draft.paragraphs.map((p) => (
-                  <p key={p.id} className="flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.35]">
-                    {p.tokens.map((t) => (
+                  <p key={p.id} className="flex flex-wrap items-end gap-x-2.5 gap-y-2.5 leading-[1.08]">
+                    {p.tokens.map((t, tIdx) => (
                       <InterlinearPair
                         key={t.id}
                         en={t.en}
                         fr={t.fr}
-                        enClassName="text-[11px] font-sans font-medium text-blue-700 leading-tight mb-0.5"
-                        frClassName="font-serif text-lg text-zinc-900"
+                        className={tIdx === 0 ? 'ml-6 sm:ml-8' : ''}
+                        enClassName="text-[11px] font-sans font-medium text-blue-700 leading-none mb-0"
+                        frClassName="font-serif text-lg leading-[1.06] text-zinc-900"
                       />
                     ))}
                   </p>

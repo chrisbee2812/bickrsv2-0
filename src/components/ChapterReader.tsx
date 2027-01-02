@@ -314,14 +314,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             )}
           </div>
         ) : (
-          <div className="space-y-5 max-w-[74ch]">
+          <div className="space-y-7 max-w-[74ch]">
             {chapter.paragraphs.map((paragraph) => (
               <p
                 key={paragraph.id}
                 className={
                   showTranslation
-                    ? 'flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.08] text-zinc-900'
-                    : 'font-serif text-[19px] sm:text-[21px] leading-[1.48] text-zinc-900'
+                    ? 'flex flex-wrap items-end gap-x-2.5 gap-y-2.5 leading-[1.08] text-zinc-900'
+                    : 'font-serif text-[19px] sm:text-[21px] leading-[1.48] text-zinc-900 indent-6 sm:indent-8'
                 }
               >
                 {paragraph.tokens.map((token, idx) => {
@@ -351,6 +351,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             : undefined
                         }
                         className={`group rounded px-1 py-0 transition-colors ${
+                          idx === 0 ? 'ml-6 sm:ml-8' : ''
+                        } ${
                           tokenTimestamp !== undefined
                             ? 'cursor-pointer hover:bg-blue-50/70'
                             : 'hover:bg-blue-50/70'

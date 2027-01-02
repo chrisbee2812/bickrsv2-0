@@ -26,30 +26,89 @@ function parseRichSegments(text: string): RichSegment[] {
   return segments;
 }
 
+function parseRichWords(text: string): RichSegment[][] {
+  const segments = parseRichSegments(text);
+  const words: RichSegment[][] = [];
+  let currentWord: RichSegment[] = [];
+
+  for (const seg of segments) {
+    const parts = seg.text.split(/(\s+)/);
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^\s+$/.test(part)) {
+        if (currentWord.length > 0) {
+          words.push(currentWord);
+          currentWord = [];
+        }
+      } else {
+        currentWord.push({ text: part, bold: seg.bold });
+      }
+    }
+  }
+
+  if (currentWord.length > 0) {
+    words.push(currentWord);
+  }
+  return words;
+}
+
 interface PairLineProps {
   text: string;
   className: string;
+  spread?: boolean;
 }
 
-const PairLine: React.FC<PairLineProps> = ({ text, className }) => {
+const PairLine: React.FC<PairLineProps> = ({ text, className, spread = false }) => {
   const trimmed = text.trim();
-  const segments = parseRichSegments(trimmed);
 
-  if (segments.length === 0) {
-    return <span className={`${className} block text-center`}>{'\u00A0'}</span>;
+  if (!spread) {
+    const segments = parseRichSegments(trimmed);
+    if (segments.length === 0) {
+      return <span className={`${className} block w-full text-center`}>{'\u00A0'}</span>;
+    }
+
+    return (
+      <span className={`${className} block w-full text-center`}>
+        {segments.map((seg, sIdx) =>
+          seg.bold ? (
+            <strong key={sIdx} className="font-bold">
+              {seg.text}
+            </strong>
+          ) : (
+            <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
+          ),
+        )}
+      </span>
+    );
   }
 
+  const words = parseRichWords(trimmed);
+  if (words.length === 0) {
+    return <span className={`${className} block w-full text-center`}>{'\u00A0'}</span>;
+  }
+
+  const justifyClass =
+    words.length === 1
+      ? 'justify-center'
+      : words.length === 2
+        ? 'justify-evenly'
+        : 'justify-around';
+
   return (
-    <span className={`${className} block text-center`}>
-      {segments.map((seg, sIdx) =>
-        seg.bold ? (
-          <strong key={sIdx} className="font-bold">
-            {seg.text}
-          </strong>
-        ) : (
-          <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
-        ),
-      )}
+    <span className={`${className} flex flex-wrap w-full gap-x-[0.28em] ${justifyClass}`}>
+      {words.map((wordSegs, wIdx) => (
+        <span key={wIdx} className="whitespace-nowrap">
+          {wordSegs.map((seg, sIdx) =>
+            seg.bold ? (
+              <strong key={sIdx} className="font-bold">
+                {seg.text}
+              </strong>
+            ) : (
+              <React.Fragment key={sIdx}>{seg.text}</React.Fragment>
+            ),
+          )}
+        </span>
+      ))}
     </span>
   );
 };
@@ -74,8 +133,8 @@ export const InterlinearPair: React.FC<InterlinearPairProps> = ({
   onClick,
   title,
   className = '',
-  enClassName = 'text-[11px] sm:text-[12px] font-sans font-medium leading-[1.05] mb-0.5 text-blue-700',
-  frClassName = 'font-serif text-[19px] sm:text-[21px] leading-[1.12] text-zinc-900',
+  enClassName = 'text-[11px] sm:text-[12px] font-sans font-medium leading-none mb-0 text-blue-700',
+  frClassName = 'font-serif text-[19px] sm:text-[21px] leading-[1.06] text-zinc-900',
 }) => {
   const hasGloss = en.trim().length > 0;
   const highlightClass = highlighted
@@ -103,6 +162,7 @@ export const InterlinearPair: React.FC<InterlinearPairProps> = ({
       className={`interlinear-pair scroll-mt-40 ${highlightClass} ${interactiveClass} ${className}`}
     >
       <PairLine
+        spread
         text={hasGloss ? en : ''}
         className={`${enClassName} ${hasGloss ? '' : 'text-transparent select-none'}`}
       />

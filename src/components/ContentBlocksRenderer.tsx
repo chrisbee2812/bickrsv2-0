@@ -111,14 +111,14 @@ export const ContentBlocksRenderer: React.FC<ContentBlocksRendererProps> = ({ bl
               {block.caption && (
                 <div className="text-xs font-mono text-zinc-500">{block.caption}</div>
               )}
-              <p className="flex flex-wrap items-end gap-x-2.5 gap-y-1.5 leading-[1.1]">
+              <p className="flex flex-wrap items-end gap-x-2.5 gap-y-2.5 leading-[1.08]">
                 {block.tokens.map((token) => (
                   <InterlinearPair
                     key={token.id}
                     en={token.en}
                     fr={token.fr}
-                    enClassName="text-[11px] sm:text-xs font-sans font-medium text-blue-700 leading-[1.05] mb-0.5"
-                    frClassName="font-serif text-lg sm:text-xl leading-[1.12] text-zinc-900"
+                    enClassName="text-[11px] sm:text-xs font-sans font-medium text-blue-700 leading-none mb-0"
+                    frClassName="font-serif text-lg sm:text-xl leading-[1.06] text-zinc-900"
                   />
                 ))}
               </p>
